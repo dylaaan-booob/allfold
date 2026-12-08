@@ -9,28 +9,33 @@ Its selection, Exclusion and Remove leave shared tasks in place.
 A successful first Select of a shared Paper admits automatic API Completion.
 The task reads saved identifiers and the results of applicable Provider
 capabilities. It continues with Web Completion if Abstract is still missing.
-Valid increments survive a source failure. An acquired body, cancellation or
-revoked execution authority ends further work. Select commits membership before
-dispatch, so completion cannot undo a successful Select.
+Valid increments survive a source failure. Cancellation and revoked execution
+authority end further work. Select commits membership before dispatch. Search
+can add a newly discovered lookup purpose for an already selected Paper.
 
 Explicit API and Web Completion use the same exclusive Paper owner. Conflicting
-requests are rejected. Retry uses current identifiers and saved capability facts.
+requests are rejected. Retry uses current identities and saved capability facts.
+API Completion with `refresh: true` rechecks all current lookup targets.
+Use `refresh_targets` to recheck selected purposes, including saved matches and
+empty results for those purposes. Newly confirmed evidence can add further
+purposes in the same task. Concurrent tasks in the same Repository and Provider
+authority can receive the same in-flight exact response. Each task qualifies
+that response against its own Paper and settles under its own authority.
+Cancelling one subscriber leaves any other authorized subscriber in place.
 If the terminal write fails after resources settle, an explicit operation can
 settle the original task on the same physical Repository before continuing.
 Read shows the observed terminal outcome and the storage error while that
 settlement is pending.
 Search, Select and both Completion operations merge through the same Repository
-write path. The transaction checks the historical body acquisition rule.
+write path. Promotion rechecks identity ownership in that transaction.
 [Provider coverage](providers.md) and [Document access](browser-documents.md)
 describe the inputs. Read uses saved facts.
 
 ## Material tasks
 
-Body acquisition captures the current original and stable Primary Identity.
-Distinct Supplements have separate write targets. A material task can run while
-Completion runs. Successful body association freezes ordinary metadata in the
-same transaction and signals the current Completion task to stop. An explicit
-Search or Exact Lookup can still associate a verified direct alias.
+Body acquisition captures the current original and concrete publication target.
+Distinct Supplements have separate write targets. Material acquisition and
+same-version Metadata Completion can run concurrently.
 
 Task IDs and attempts qualify cancellation and writes. The existing Repository
 host suspends admission and drains captured owners for a true storage path

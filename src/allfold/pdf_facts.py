@@ -9,11 +9,11 @@ from __future__ import annotations
 from datetime import datetime
 import re
 from typing import Annotated, Literal
-from urllib.parse import parse_qsl, urldefrag, urlsplit
+from urllib.parse import parse_qsl, unquote, urldefrag, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from allfold.identifiers import normalize_external_id, strong_identifiers
+from allfold.identifiers import normalize_external_id, pmlr_article_identity, strong_identifiers
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -86,8 +86,18 @@ class PdfCandidateFact(_Fact):
     refresh: PdfRefreshLocator | None = None
     source_version: Annotated[str, StringConstraints(min_length=1, max_length=64,
         pattern=r'^[A-Za-z0-9][A-Za-z0-9 ._-]*$')] | None = None
+    location_doi: str | None = None
 
     _urls = field_validator('url', 'referer')(_stable_url)
+
+    @field_validator('location_doi')
+    @classmethod
+    def validate_location_doi(cls, value):
+        if value is None:
+            return None
+        if doi := normalize_external_id('doi', value):
+            return doi
+        raise ValueError('Invalid DOI of PDF location')
 
     @model_validator(mode='after')
     def require_locator(self):
@@ -102,6 +112,17 @@ def reported_pdf_version(value):
         return None
     value = value.strip()
     if value.casefold() == 'unknown' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}', value):
+        return None
+    return value
+
+
+def is_published_pdf_version(value):
+    return value is not None and re.sub(r'[^a-z0-9]', '', value.casefold()) in {
+        'vor', 'publishedversion', 'versionofrecord'}
+
+
+def openalex_pdf_version(value, location_doi, target_doi):
+    if is_published_pdf_version(value) and (not location_doi or location_doi != target_doi):
         return None
     return value
 
@@ -140,6 +161,7 @@ class PdfDiscoveryFacts(_Fact):
     observed_at: datetime
     target_doi: str | None = None
     target_openalex: str | None = None
+    target_pmlr: str | None = None
     landing_url: str | None = None
     platform: Token | None = None
     content_type: Literal['journal-article', 'conference-paper', 'preprint', 'unknown'] = 'unknown'
@@ -155,12 +177,12 @@ class PdfDiscoveryFacts(_Fact):
     def deduplicate(cls, values):
         return tuple(dict.fromkeys(values))
 
-    @field_validator('target_doi', 'target_openalex')
+    @field_validator('target_doi', 'target_openalex', 'target_pmlr')
     @classmethod
     def validate_identity(cls, value, info):
         if value is None:
             return None
-        result = normalize_external_id('doi' if info.field_name == 'target_doi' else 'openalex', value)
+        result = normalize_external_id(info.field_name.removeprefix('target_'), value)
         if result is None:
             raise ValueError('Invalid discovery target identity')
         return result
@@ -182,6 +204,11 @@ class PdfDiscoveryFacts(_Fact):
         if self.status == 'failed' and (self.candidates or self.links or self.identifiers):
             raise ValueError('Positive failed-read facts require partial status')
         return self
+
+    @property
+    def target_keys(self):
+        return {(namespace, value) for namespace, value in (
+            ('doi', self.target_doi), ('openalex', self.target_openalex), ('pmlr', self.target_pmlr)) if value}
 
 
 def _ordered(*groups):
@@ -206,7 +233,8 @@ def merge_discovery_facts(existing, incoming):
             output[key] = new
             continue
         if any(left and right and left != right for left, right in (
-                (old.target_doi, new.target_doi), (old.target_openalex, new.target_openalex))):
+                (old.target_doi, new.target_doi), (old.target_openalex, new.target_openalex),
+                (old.target_pmlr, new.target_pmlr))):
             raise ValueError('Conflicting discovery snapshot target identities')
         # A stale/partial response cannot demote complete response capability.
         # Successful facts survive empty responses and partial re-reads.
@@ -230,6 +258,7 @@ def merge_discovery_facts(existing, incoming):
             'landing_url': preferred.landing_url or other.landing_url,
             'target_doi': preferred.target_doi or other.target_doi,
             'target_openalex': preferred.target_openalex or other.target_openalex,
+            'target_pmlr': preferred.target_pmlr or other.target_pmlr,
             'platform': preferred.platform or other.platform}))
     if len(output) > 3:
         raise ValueError('Too many PDF discovery capability snapshots')
@@ -238,8 +267,7 @@ def merge_discovery_facts(existing, incoming):
 
 def discovery_target_matches(facts, root_ids):
     """Validate a snapshot against caller-verified direct Paper identities only."""
-    targets = {(namespace, value) for namespace, value in (
-        ('doi', facts.target_doi), ('openalex', facts.target_openalex)) if value}
+    targets = facts.target_keys
     if not targets:
         return facts.source == 'document'
     keys = set(root_ids)
@@ -272,9 +300,7 @@ def discovery_facts_from_records(records, root_ids, *, preprint_root=False):
             keys.update(ids)
             known_dois.update(value for namespace, value in ids if namespace == 'doi')
             for facts in item.discovery_facts:
-                targets = {(namespace, value) for namespace, value in (
-                    ('doi', facts.target_doi), ('openalex', facts.target_openalex)) if value}
-                if targets <= ids:
+                if facts.target_keys <= ids:
                     accepted.append(facts)
     return merge_discovery_facts((), accepted)
 
@@ -298,11 +324,34 @@ def hosted_preprint_url(*values):
     return False
 
 
-def openalex_location_matches(location, doi, *, preprint):
-    """Ignore a location with explicit evidence that it describes another Work."""
-    declared = normalize_external_id('doi', location.get('doi'))
-    return (not (declared and doi and declared != doi)
-        and (preprint or not hosted_preprint_url(location.get('landing_page_url'), location.get('pdf_url'))))
+def openalex_location_dois(location):
+    """DOIs named by this location's own fields or exact DOI resolver URLs."""
+    values = set()
+    if doi := normalize_external_id('doi', location.get('doi')):
+        values.add(doi)
+    for field in ('landing_page_url', 'pdf_url'):
+        if url := stable_discovery_url(location.get(field)):
+            parsed = urlsplit(url)
+            if (parsed.hostname in {'doi.org', 'dx.doi.org'} and not parsed.query and not parsed.fragment
+                    and parsed.port in {None, 80 if parsed.scheme == 'http' else 443}
+                    and (doi := normalize_external_id('doi', unquote(parsed.path).lstrip('/')))):
+                values.add(doi)
+    return values
+
+
+def openalex_location_matches(location, doi, *, preprint, content_type='unknown'):
+    """Ignore a location with evidence that it describes another publication."""
+    declared = openalex_location_dois(location)
+    if declared and doi and declared != {doi}:
+        return False
+    if preprint:
+        return True
+    landing = location.get('landing_page_url')
+    source = location.get('source')
+    venue = source.get('type') if isinstance(source, dict) else None
+    different_venue = (content_type, venue) in {('journal-article', 'conference'), ('conference-paper', 'journal')}
+    return (not different_venue and not hosted_preprint_url(landing, location.get('pdf_url'))
+            and not (doi and not declared and pmlr_article_identity(landing)))
 
 
 def openalex_preprint_links(fact):
@@ -319,6 +368,10 @@ def openalex_discovery_facts(raw, observed_at):
     best = raw.get('best_oa_location')
     doi = normalize_external_id('doi', raw.get('doi'))
     preprint = raw.get('type') in {'preprint', 'posted-content'}
+    primary = raw.get('primary_location')
+    source = primary.get('source') if isinstance(primary, dict) else None
+    conference = isinstance(source, dict) and source.get('type') == 'conference'
+    content_type = 'preprint' if preprint else 'conference-paper' if conference else 'journal-article'
     complete = ('best_oa_location' in raw and (best is None or isinstance(best, dict))
         and isinstance(locations, list) and isinstance(raw.get('locations_count', len(locations)), int)
         and raw.get('locations_count', len(locations)) <= len(locations))
@@ -332,7 +385,7 @@ def openalex_discovery_facts(raw, observed_at):
             complete = False
             continue
         landing = stable_discovery_url(location.get('landing_page_url'))
-        if not openalex_location_matches(location, doi, preprint=preprint):
+        if not openalex_location_matches(location, doi, preprint=preprint, content_type=content_type):
             continue
         if landing:
             link = PdfLinkFact(kind='landing', url=landing, field=field + '.landing_page_url')
@@ -355,6 +408,7 @@ def openalex_discovery_facts(raw, observed_at):
             seen.add(value)
             candidates.append(persistent_pdf_candidate(stage='P5', rule_id='OPENALEX', url=value,
                     field=field + '.pdf_url', refresh_kind='openalex-work', landing_url=landing,
+                    location_doi=doi if doi in openalex_location_dois(location) else None,
                     source_version=reported_pdf_version(location.get('version'))))
         except ValueError:
             diagnostics.append('invalid-url')
@@ -364,7 +418,7 @@ def openalex_discovery_facts(raw, observed_at):
         status='complete' if complete else 'partial', observed_at=observed_at,
         target_doi=doi,
         target_openalex=normalize_external_id('openalex', raw.get('id')),
-        content_type='preprint' if preprint else 'journal-article',
+        content_type=content_type,
         candidates=tuple(candidates), links=tuple(links), diagnostics=_ordered(diagnostics))
 
 

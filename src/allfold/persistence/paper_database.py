@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 import os
+from secrets import token_bytes
 from pathlib import Path
 import sqlite3
 import stat
@@ -102,9 +103,7 @@ WORKSPACE_SCHEMA = (
     """CREATE TABLE research_workspace (
         workspace_id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
-        deleted_at TEXT,
-        context TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(context)),
-        context_revision INTEGER NOT NULL DEFAULT 0 CHECK (context_revision >= 0))""",
+        deleted_at TEXT)""",
     """CREATE TABLE workspace_membership (
         workspace_id TEXT NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE RESTRICT,
         paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
@@ -147,6 +146,18 @@ WORKSPACE_SCHEMA = (
         admitted INTEGER NOT NULL DEFAULT 0 CHECK (admitted IN (0, 1)),
         identified INTEGER NOT NULL DEFAULT 0 CHECK (identified IN (0, 1)),
         PRIMARY KEY (search_id, position))""",
+)
+NOTE_SCHEMA = (
+    """CREATE TABLE repository_note_key (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        signing_key BLOB NOT NULL CHECK (length(signing_key) = 32))""",
+    """CREATE TABLE workspace_note (
+        workspace_id TEXT PRIMARY KEY NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE CASCADE,
+        markdown TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision > 0))""",
+    """CREATE TABLE paper_note (
+        paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE CASCADE,
+        markdown TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision > 0),
+        has_content INTEGER NOT NULL CHECK (has_content IN (0, 1)))""",
 )
 _RESEARCH_INDEXES = (
     "CREATE INDEX membership_order_by_workspace ON workspace_membership(workspace_id)",
@@ -215,6 +226,11 @@ MATERIAL_SCHEMA = (
         reason TEXT CHECK (reason IS NULL OR length(reason) <= 240),
         output TEXT CHECK (output IS NULL OR json_valid(output)),
         PRIMARY KEY (paper_id, target_key))""",
+    """CREATE TABLE paper_formal_body_attempt (
+        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE CASCADE,
+        primary_namespace TEXT NOT NULL,
+        primary_value TEXT NOT NULL,
+        PRIMARY KEY (paper_id, primary_namespace, primary_value))""",
 )
 
 VERSION_PEER_INDEX_SCHEMA = (
@@ -234,7 +250,7 @@ VERSION_PEER_INDEX_SCHEMA = (
         BEGIN INSERT OR IGNORE INTO paper_version_peer_index VALUES ('', '', NEW.paper_id); END""",
 )
 _SCHEMA_WITHOUT_VERSION_INDEX = (
-    PAPER_SCHEMA + PROJECTION_SCHEMA + COMPLETION_SCHEMA + WORKSPACE_SCHEMA + _RESEARCH_INDEXES + MATERIAL_SCHEMA)
+    PAPER_SCHEMA + PROJECTION_SCHEMA + COMPLETION_SCHEMA + WORKSPACE_SCHEMA + NOTE_SCHEMA + _RESEARCH_INDEXES + MATERIAL_SCHEMA)
 SCHEMA = _SCHEMA_WITHOUT_VERSION_INDEX + VERSION_PEER_INDEX_SCHEMA
 
 
@@ -395,6 +411,7 @@ class PaperDatabase:
         for statement in SCHEMA:
             connection.execute(statement)
         connection.execute("INSERT INTO repository_info VALUES (1, ?)", (str(uuid4()),))
+        connection.execute("INSERT INTO repository_note_key VALUES (1, ?)", (token_bytes(32),))
         connection.execute("INSERT INTO repository_state VALUES (1, 0)")
         connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
         return self._validate_schema(connection)

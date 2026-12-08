@@ -88,6 +88,16 @@ const fixtureSearch={id:'fixture-search',query:{provider:'pubmed',expression:'ca
   started_at:'2026-12-01T10:00:00Z',ended_at:'2026-12-01T10:00:01Z',state:'finished',reason:'exhausted',
   matched_count:3,retrieved_count:2,identified_count:2,new_count:1};
 const fixtureStaging={staging_id:'fixture-staging',title:'Staged evidence',source_name:'Fixture Journal',publication_date:'2026-10'};
+const fixtureEvidence={body_status:'missing',processed_available:true,note_available:false};
+const matchedStaging={...fixtureStaging,...fixtureEvidence,staging_id:'matched-staging',paper_id:'paper-1',title:'Matched evidence'};
+if(papersOnly){
+  for(const {paper} of workspacePapers())Object.assign(paper,{body_status:paper.body_present?'available':'not_acquired',
+    processed_available:false,note_available:false});
+  Object.assign(records[0].papers[1],fixtureEvidence,{body_acquired:true,body_generation:1});
+}
+const fixtureMaterials=[{material_id:'paper-1-body',kind:'body',available:false,source_version:'preprint',
+  processing:{status:'failed',result_id:'ready-markdown',result_available:true,result_source_version:'preprint'}},
+{material_id:'paper-1-supplement-1',kind:'supplement',display_name:'Data appendix',available:null,source_version:null}];
 function workspacePapers() {
   return records.flatMap(journal=>journal.papers.map(paper=>({paper,journal})));
 }
@@ -248,7 +258,7 @@ const server=http.createServer((req,res)=>{
     const scope=url.searchParams.get('scope');
     const limit=url.searchParams.get('limit');
     if (scope==='paper') assert.equal(limit, url.searchParams.has('workspace_id')?'40':'20');
-    else if (scope && scope!=='context') assert.equal(limit,'40');
+    else if (scope && scope!=='workspace_note') assert.equal(limit,'40');
     const repository_id=workspace.repository_id;
     const send=payload=>{
       res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
@@ -257,16 +267,18 @@ const server=http.createServer((req,res)=>{
     if(route.endsWith('reset-staging')){
       stagedFixture=false;
       send({removed:1});
-    }else if(scope==='context')send({revision:1,context:{topic:'Causal inference',questions:['How does interference affect estimates?'],
-      concepts:[{name:'Interference',terms:['Spillover'],database_identifiers:[{database:'MeSH',term_id:'D055808'}]}]}});
+    }else if(scope==='workspace_note')send({workspace_id:url.searchParams.get('workspace_id'),note:{revision:1,base_token:'fixture',
+      markdown:'# Causal inference\n\nHow does interference affect estimates?\n\n- MeSH: D055808'}});
     else if(scope==='paper'){
-      const paperId=url.searchParams.get('paper_id');
+      const paperId=url.searchParams.get('paper_id') || (url.searchParams.get('staging_id')==='matched-staging'?'paper-1':null);
       const related=[...researchWorkspaces.values()].filter(item=>item.paper_ids.includes(paperId));
-      send({paper:{metadata:{abstract:'Saved Staging abstract',authors:[{name:'Fixture Author'}]},
-        workspaces:related.map(item=>item.workspace),materials:{items:[],tasks:[],next_offset:null}}});
+      const items=papersOnly && paperId==='paper-1'?fixtureMaterials:[];
+      send({paper:{summary:{paper_id:paperId},metadata:{abstract:'Saved Staging abstract',authors:[{name:'Fixture Author'}]},
+        workspaces:related.map(item=>item.workspace),materials:{items,tasks:[],next_offset:null}}});
     }else {
-      const items={staging:stagedFixture?[fixtureStaging]:[],exclusions:[{title:'Excluded title',identities:[{namespace:'pmid',value:'42'}]}],
-        search_history:[fixtureSearch],current_results:[fixtureStaging],new_records:[]};
+      const hits=papersOnly?[fixtureStaging,matchedStaging]:[fixtureStaging];
+      const items={staging:stagedFixture?hits:[],exclusions:[{title:'Excluded title',identities:[{namespace:'pmid',value:'42'}]}],
+        search_history:[fixtureSearch],current_results:hits,new_records:[]};
       const search=['current_results','new_records'].includes(scope)?fixtureSearch:undefined;
       send({items:items[scope] || [],next_offset:null,search});
     }
@@ -1697,8 +1709,26 @@ async function verifySharedPaperPresentation() {
   businessSocket.change({domain:'research-workspace',resource:'workspace-1'});
   await ready("document.querySelector('#list-index [data-index-id=paper-1]')");
   assert.deepEqual(await rows(),['paper-1']);
+  const labels=selector=>js(`[...document.querySelectorAll(${JSON.stringify(selector+' .paper-evidence [aria-label]')})]
+    .filter(item=>item.checkVisibility()).map(item=>item.getAttribute('aria-label'))`);
+  const availability=['PDF missing','Processed available','Paper Note empty'];
+  assert.deepEqual(await labels('#list-index [data-index-id=paper-1]'),availability);
+  await capture('evidence-workspace');
+  const reviewed=records[0].papers[1];
+  reviewed.note_available=true;reviewed.revision++;workspace.revision++;
+  businessSocket.change({domain:'paper',resource:reviewed.id});
+  await ready("document.querySelector('#list-index [data-index-id=paper-1] [aria-label=\"Paper Note available\"]')");
+  reviewed.note_available=false;reviewed.revision++;workspace.revision++;
+  businessSocket.change({domain:'paper',resource:reviewed.id});
+  await ready("document.querySelector('#list-index [data-index-id=paper-1] [aria-label=\"Paper Note empty\"]')");
   await click('[data-research-view=staging]');
   await ready("document.querySelector('#research-content details summary')?.textContent==='Staged evidence'");
+  assert.deepEqual(await labels('#research-content li:first-child'),[]);
+  assert.deepEqual(await labels('#research-content li:nth-child(2)'),availability);
+  await capture('evidence-staging');
+  await click('#research-content li:nth-child(2) summary');
+  await ready("document.querySelector('#research-content li:nth-child(2)').textContent.includes('Original missing (preprint)')");
+  await click('#research-content li:nth-child(2) summary');
   await click('#research-content details summary');
   await ready("document.getElementById('research-content').textContent.includes('Saved Staging abstract')");
   assert.equal(await js("document.getElementById('research-view').querySelectorAll('input').length"),0);
@@ -1707,13 +1737,15 @@ async function verifySharedPaperPresentation() {
   await ready("document.getElementById('research-content').textContent.includes('No records in this view')");
   await click('[data-research-view=exclusions]');
   await ready("document.getElementById('research-content').textContent.includes('pmid: 42')");
-  await click('[data-research-tab=context]');
-  await ready("document.getElementById('research-content').textContent.includes('MeSH: D055808')");
-  assert.equal(await js("document.querySelector('#research-content :is(form,input,textarea,button)')===null"),true);
+  await click('[data-research-tab=workspace_note]');
+  await ready("document.querySelector('#workspace-note .note-reading').textContent.includes('MeSH: D055808')");
+  assert.equal(await js("document.querySelector('#workspace-note textarea').hidden"),true);
   await click('[data-research-tab=history]');
   await ready("document.querySelector('#research-content button')?.textContent==='pubmed · exhausted'");
   await click('#research-content button');
   await ready("document.getElementById('research-content').textContent.includes('0006-341X')");
+  assert.deepEqual(await labels('#research-content li:nth-child(2)'),availability);
+  await capture('evidence-search-results');
   await js("[...document.querySelectorAll('#research-content button')].find(button=>button.textContent==='New Records').click()");
   await ready("document.getElementById('research-content').textContent.includes('No records in this view')");
   await click('[data-research-tab=literature]');
@@ -1725,6 +1757,13 @@ async function verifySharedPaperPresentation() {
   })()`);
   await click('#list-view [data-sidebar-trigger=info]');
   await ready("document.getElementById('paper-workspaces').textContent==='Current topic'");
+  await js("document.getElementById('paper-materials').open=true");
+  await ready("document.getElementById('paper-material-list').textContent.includes('Markdown readable (preprint)')");
+  const materials=await js("document.getElementById('paper-material-list').textContent");
+  assert.match(materials,/Original missing \(preprint\)/);
+  assert.match(materials,/Data appendix.*Original uncheckable \(version unknown\)/);
+  await js("document.getElementById('paper-material-list').scrollIntoView({block:'end'})");
+  await capture('evidence-materials');
   const scrollReader=position=>js(`(()=>{sharedFixtureReader.scrollTop=${position};return sharedFixtureReader.scrollTop;})()`);
   const readerScroll=()=>js('sharedFixtureReader.scrollTop');
   const workspaceScroll=await scrollReader(410);
@@ -1734,7 +1773,7 @@ async function verifySharedPaperPresentation() {
   assert.equal(await js("document.getElementById('list-reader').hidden"),true);
   await navigate('workspace');
   assert.equal(await readerScroll(),workspaceScroll,'An empty Library Reader lost the Workspace reading position');
-  await click('[data-research-tab=context]');
+  await click('[data-research-tab=workspace_note]');
   await js("workspaceNavigation.go('library',{section:'papers'})");
   assert.ok((await rows()).includes('paper-2'));
   await click('[data-index-id=paper-1]');
@@ -1743,11 +1782,13 @@ async function verifySharedPaperPresentation() {
   await click('#library-sources-tab');
   await navigate('workspace');
   await click('[data-research-tab=literature]');
-  assert.equal(await readerScroll(),workspaceScroll,'Returning through Context lost the Workspace reading position');
+  assert.equal(await readerScroll(),workspaceScroll,'Returning through Workspace Note lost the Workspace reading position');
   await js("workspaceNavigation.go('library',{section:'papers'})");
   assert.equal(await readerScroll(),libraryScroll,'Library reading position must survive visiting Sources and Workspace');
   await js("window.dispatchEvent(new CustomEvent('allfold:source-papers',{detail:{sourceKey:paperStore.get('paper-1').source_key,sourceName:'Synthetic Journal 0'}}))");
   await ready("[...document.querySelectorAll('#list-index [data-index-id]')].map(row=>row.dataset.indexId).join(',')==='paper-0,paper-1,paper-100'");
+  assert.deepEqual(await labels('#list-index [data-index-id=paper-1]'),availability);
+  await capture('evidence-library');
   await click('[data-index-id=paper-100]');
   assert.equal(await js("!document.getElementById('paper-locate').hidden && document.getElementById('paper-body-import').hidden"),true);
   await js("document.getElementById('paper-materials').open=true");

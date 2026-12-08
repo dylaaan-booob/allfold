@@ -78,14 +78,7 @@ def material_page_payload(repository, paper_id, page, processing):
         result = (material.processing or {}).get('result')
         result_available = False
         if result is not None:
-            try:
-                DocumentFiles(repository, paper_id, material.material_id).locate(result)
-            except FileNotFoundError:
-                pass
-            except (OSError, PaperStorageError, ValueError):
-                result_available = None
-            else:
-                result_available = True
+            result_available, _ = DocumentFiles(repository, paper_id, material.material_id).checked_location(result)
         facts = _material_payload(material)
         facts.pop('id')
         items.append(dict(facts, material_id=material.material_id, kind=material.kind, available=available,
@@ -145,6 +138,7 @@ def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_o
         body_present=paper.record.body is not None, body_acquired=paper.record.body_acquired,
         body_generation=paper.record.body_generation if paper.record.body is not None else None,
         material=_material_payload(paper.record.material),
+        **asdict(paper.record.availability),
         download=download_payload(paper.record, tasks, available=download_open, connected=connected),
         occupancy=asdict(tasks.occupancy), admission=dict(repository=repository_open, native=connected))
 

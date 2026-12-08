@@ -205,14 +205,16 @@ class DocumentProcessing:
                 result = (material.processing or {}).get('result')
                 if result_id is not None and (result is None or result['task_id'] != result_id.hex):
                     raise StaleWriteError('The observed document result is no longer current')
+                evidence = dict(original_task_id=material.original_task_id,
+                                source_version=material.source_version if result is not None else None)
                 if result is None:
-                    return dict(status='missing')
-                try:
-                    directory = DocumentFiles(repository, target.paper_id, material_id).locate(result)
-                except FileNotFoundError:
-                    return dict(status='missing')
-                return dict(status='available', result_id=result['task_id'], path=str(directory / 'document.md'),
-                            directory=str(directory), pages_path=str(directory / 'pages.json'))
+                    return dict(status='missing', **evidence)
+                evidence['result_id'] = result['task_id']
+                available, directory = DocumentFiles(repository, target.paper_id, material_id).checked_location(result)
+                if directory is None:
+                    return dict(status='missing' if available is False else 'uncheckable', **evidence)
+                return dict(status='available', path=str(directory / 'document.md'), directory=str(directory),
+                            pages_path=str(directory / 'pages.json'), **evidence)
 
     def _queue(self, inputs, registry, paper_id, material):
         job = _DocumentJob(inputs, registry, paper_id, material, material.processing['task_id'])

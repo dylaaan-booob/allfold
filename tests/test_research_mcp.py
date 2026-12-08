@@ -37,7 +37,7 @@ def work(number):
 
 @contextmanager
 def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport,
-                    config=None, native=None):
+                    config=None, native=None, supplement_transport=None):
     if config is None:
         config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     with socket.socket() as listener:
@@ -47,14 +47,17 @@ def research_server(tmp_path, handler, *, provider="openalex", followed=True, tr
                          ui_authority=authority, diagnostics_root=tmp_path / 'diagnostics')
 
         def factory(requested, **kwargs):
-            assert requested == provider
+            assert requested in ((provider,) if isinstance(provider, str) else provider)
             if requested == 'openalex':
                 kwargs['api_key'] = 'isolated-openalex'
             return provider_client(requested, **(kwargs | {'interval': 0, 'transport': transport_factory(handler)}))
 
         app.state.workspace_tasks.factory.client_factory = factory
         if native is not None:
-            app.state.body_downloads.http_options = {'transport': transport_factory(handler)}
+            app.state.body_downloads.http_options = {
+                'transport': transport_factory(handler), 'resolver': lambda *_: ('93.184.216.34',)}
+        if supplement_transport is not None:
+            app.state.body_downloads.supplement_transport = supplement_transport
         server = uvicorn.Server(uvicorn.Config(app, port=0, log_level='warning', access_log=False, proxy_headers=False))
         thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]})
         thread.start()
@@ -114,7 +117,6 @@ async def settled_search(session, target, search_id):
 
 def test_mcp_search_select_import_process_and_reuse_shared_material(tmp_path):
     record = work(44)
-    record.pop('doi')
     requests = []
 
     def openalex(request):
@@ -208,7 +210,7 @@ def test_mcp_search_select_import_process_and_reuse_shared_material(tmp_path):
         asyncio.run(exercise())
 
 
-def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
+def test_loopback_mcp_runs_search_read_select_and_discovers_note_tool(tmp_path):
     requests = []
 
     def openalex(request):
@@ -225,7 +227,7 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
         async def exercise():
             async with mcp_session(access) as session:
                 tools = {tool.name for tool in (await session.list_tools()).tools}
-                assert {'research_read', 'research_search', 'research_screen', 'research_update_context',
+                assert {'research_read', 'research_search', 'research_screen', 'research_save_note',
                         'research_cancel', 'research_create_workspace'} <= tools
                 guide = await research_read(session, 'query_guide')
                 assert 'doi' in guide['exact']['crossref']
@@ -235,15 +237,7 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
                 workspaces = await research_read(session, 'workspaces', repository_id=target['repository_id'])
                 assert workspaces['items'][0]['id'] == target['workspace_id']
 
-                saved = await research_read(session, 'context', **target)
-                edit = {'revision': saved['revision'], 'context': {'topic': 'Causal inference',
-                    'questions': ['Which estimators allow interference?'],
-                    'concepts': [{'name': 'Interference', 'terms': ['spillover'],
-                                  'database_identifiers': [{'database': 'Fixture', 'term_id': 'T1'}]}]}}
-                changed = await call(session, 'update_context', target=target, update=edit)
-                assert changed['revision'] > edit['revision']
-                stale = await session.call_tool('research_update_context', {'target': target, 'update': edit})
-                assert stale.isError
+                assert 'research_update_context' not in tools
                 query = {'query_type': 'keyword', 'provider': 'openalex', 'expression': 'causal AND inference'}
                 rejected_scope = await call(session, 'search', target=target, query={**query, 'issns': []})
                 assert rejected_scope['search']['reason'] == 'empty_scope'
@@ -279,8 +273,6 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
 
         target, paper_id = asyncio.run(exercise())
         assert len(requests) == 2
-        current = ui.get(READ, params={'scope': 'context', **target}).json()
-        assert current['context']['concepts'][0]['terms'] == ['spillover']
         papers = ui.get(READ, params={'scope': 'papers', **target}).json()
         assert papers['items'][0]['paper_id'] == paper_id
         async def exclude():

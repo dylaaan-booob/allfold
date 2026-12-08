@@ -302,14 +302,23 @@ the Library snapshot. Access changes that can affect a Paper publish
 `scope` from the [Research tools guide](research.md), a Repository UUID where
 appropriate, and the target Workspace, Search or record IDs when applicable.
 Collections accept `limit` and `offset`. Repeat `fields` for requested Paper
-detail groups.
+detail groups. Set `fields=abstract` to include the saved abstract on
+LiteratureSummary lists, including Library Papers filtered by `source_key`.
+Each list returns the three [saved evidence facts](research.md#evidence-availability).
 
 Send JSON to `POST /api/research/workspaces/actions/{cancel|reset-staging}`
 with `target` containing `repository_id` and `workspace_id`. Cancel also
 requires `search_id`. Include the renderer CSRF token and current
 `X-Allfold-State-Context`. Read returns progress and committed rows. Workspace
 and Search invalidations use the business WebSocket. Research MCP starts
-Search and handles screening and Context updates.
+Search and handles screening.
+
+For Notes, use the same Read endpoint with `workspace_note` or `paper_notes`.
+Repeat `paper_ids` for a batch or send one `paper_id`. Use
+`POST /api/research/workspaces/actions/save-note` with the renderer token,
+state context, `target` and `update`. The operation returns a save or merge
+outcome and the current Note snapshot as described in [Research Notes](research.md#research-notes).
+Successful changes invalidate the owning Workspace or Paper after commit.
 
 `/mcp` serves the same Research Service under the [local MCP access contract](research.md).
 
@@ -322,7 +331,8 @@ Workspace selection filters visible IDs. Absence from that list is only a
 membership fact. The shared Paper cache keeps its own snapshot revision and
 the connection's Repository context.
 
-`GET /api/ui/workspace` reads the global Paper snapshot.
+`GET /api/ui/workspace` reads the global Paper snapshot with the same saved
+evidence fields used in the Workspace and Library Papers Index.
 `GET /api/research/workspaces` reads the Research Workspace catalog.
 `GET /api/research/workspaces/{workspace_id}` takes the Repository ID and
 reads that Workspace's membership IDs and exclusions.
@@ -401,14 +411,13 @@ finish. [Browser pages](browser-pages.md)
 
 ## Shared Paper operations
 
-Paper actions use the captured Repository identity and the target Paper. Metadata
-writes obey the durable body-acquisition freeze. See [Paper tasks](paper-tasks.md)
-for ownership and settlement.
+Paper actions use the captured Repository identity and the target Paper.
+[Paper tasks](paper-tasks.md) describes operation ownership and settlement.
 
 Paper projections carry `abstract_revision` while the abstract is missing and
 editable. `POST /api/papers/{paper_uuid}/abstract/input` accepts the captured
-`revision` and `abstract`. This write checks current Repository identity, the
-metadata freeze and concurrent updates. Read the latest completion state from
+`revision` and `abstract`. This write checks the current Repository identity,
+the captured publication version and the editable Abstract revision. Read the latest completion state from
 the Paper response's `completion` or the Research Read scope `completion`.
 
 `GET /api/research/workspaces/views/read` with `scope=paper`, `paper_id` and

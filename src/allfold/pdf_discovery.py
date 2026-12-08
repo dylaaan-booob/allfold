@@ -17,7 +17,8 @@ from urllib.parse import parse_qs, urldefrag, urlsplit
 
 from allfold.identifiers import native_preprint_location, normalize_external_id
 from allfold.pdf_facts import (PdfDiscoveryFacts, crossref_pdf_refresh_required, discovery_target_matches,
-                               hosted_preprint_url, openalex_location_matches, openalex_preprint_links, reported_pdf_version)
+                               hosted_preprint_url, openalex_location_dois, openalex_location_matches,
+                               openalex_pdf_version, openalex_preprint_links, reported_pdf_version)
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
 from allfold.pdf_rules import (ARTICLE_TYPES, ATYPON_HOSTS, PdfCandidate, PdfRuleInputs, PdfTarget, KnownPdfUrl,
     body_resource_key, content_platform, iter_p1_candidates, iter_p2_candidates, iter_preprint_candidates,
@@ -28,6 +29,7 @@ from allfold.url_safety import normalize_public_http_url
 
 
 SUPPORTED_PDF_TARGET_TYPES = ARTICLE_TYPES | {'preprint', 'unknown'}
+_BODY_CITATION_FIELDS = frozenset({'citation_pdf_url', 'fulltext_pdf_url'})
 
 
 def _request_key(candidate):
@@ -103,6 +105,7 @@ class P2Resolution:
     inputs: PdfRuleInputs
     article_url: str | None = field(default=None, repr=False)
     diagnostic: str | None = None
+    publisher_url: str | None = field(default=None, repr=False)
 
 
 class PdfSourceReadError(RuntimeError):
@@ -124,7 +127,7 @@ def _eligible(candidate):
         or not candidate.accepts_url(candidate.url))
 
 
-def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
+def openalex_pdf_locations(raw, doi, *, content_type='unknown'):
     """Exact-DOI, best-first, deduplicated candidates on current data.
 
     Do not pass current signed URLs through the durable-fact projection: that
@@ -133,6 +136,7 @@ def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
     doi = normalize_external_id('doi', doi)
     if not isinstance(raw, dict) or not doi or normalize_external_id('doi', raw.get('doi')) != doi:
         return ()
+    formal, preprint = content_type in ARTICLE_TYPES, content_type == 'preprint'
     preprint_work = raw.get('type') in {'preprint', 'posted-content'}
     if (formal and preprint_work) or (preprint and not preprint_work):
         return ()
@@ -140,7 +144,7 @@ def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
     found = {}
     for row in rows:
         value = row.get('pdf_url') if isinstance(row, dict) else None
-        if not isinstance(value, str) or not openalex_location_matches(row, doi, preprint=not formal):
+        if not isinstance(value, str) or not openalex_location_matches(row, doi, preprint=not formal, content_type=content_type):
             continue
         try:
             url = normalize_public_http_url(value)
@@ -148,7 +152,9 @@ def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
             if not url or host == 'openalex.org' or host.endswith('.openalex.org'):
                 continue
             url = urldefrag(url)[0]
-            found.setdefault(url, reported_pdf_version(row.get('version')))
+            version = reported_pdf_version(row.get('version'))
+            location_doi = doi if doi in openalex_location_dois(row) else None
+            found.setdefault(url, openalex_pdf_version(version, location_doi, doi))
         except ValueError:
             continue
     return tuple(found.items())
@@ -259,7 +265,12 @@ class PdfDiscovery:
         inputs = replace(self.inputs, target=self._route)
         generator = iter_p1_candidates if stage == 'P1' else iter_p2_candidates
         for candidate in generator(self._route, inputs):
-            yield replace(candidate, target=self.target)
+            # Generated publisher routes are scoped to the captured DOI or
+            # publisher article. In-press and guessed PMLR file paths
+            # supply no version evidence.
+            publisher = (candidate.field is None and candidate.rule_id not in {'R019', 'R036'}
+                         and (stage == 'P1' or self._route.on_registered_publisher(self._route.article_url)))
+            yield replace(candidate, target=self.target, publisher_entry=candidate.url if publisher else None)
 
     def _facts_inputs(self, initial, snapshots=None):
         identifiers, alternatives, known = list(initial.identifiers), list(initial.alternative_ids), list(initial.known_pdf_urls)
@@ -317,7 +328,9 @@ class PdfDiscovery:
         for snapshot, item in values:
             if item.url and not item.action:
                 yield PdfCandidate(self.target, stage, item.rule_id, snapshot.platform or self._platform,
-                    item.url, item.reader_kind, item.referer, item.field)
+                    item.url, item.reader_kind, item.referer, item.field, source_version=item.source_version,
+                    publisher_entry=snapshot.landing_url if (item.field in _BODY_CITATION_FIELDS
+                                        and self._route.on_registered_publisher(snapshot.landing_url)) else None)
         if stage == 'P4':
             for snapshot in self.facts:
                 if snapshot.source == 'document':
@@ -376,13 +389,16 @@ class PdfDiscovery:
             return ()
         self.inputs = self._facts_inputs(self.inputs, (result.facts,))
         if landing:
-            self._route = replace(self.target, article_url=landing)
+            self._route = replace(self._route, article_url=landing)
         # Native's current candidates preserve signed values. Only the adapter
         # validates the live Document; this core never holds a Page or persists it.
         values = getattr(result, 'current_candidates', ())
         platform = getattr(getattr(result, 'facts', None), 'platform', None) or self._platform
+        publisher = landing if self._route.on_registered_publisher(landing) else None
         return (*tuple(PdfCandidate(self.target, c.stage, c.rule_id, platform, c.url,
-            c.reader_kind, c.referer, c.field, action=c.action) for c in values),
+            c.reader_kind, c.referer, c.field, action=c.action,
+            publisher_entry=publisher if c.field in _BODY_CITATION_FIELDS else None)
+            for c in values),
             *self._lww_viewer(result.facts))
 
     @staticmethod
@@ -483,7 +499,8 @@ class PdfDiscovery:
                 if isinstance(resolved, P2Resolution):
                     updated = resolved.inputs
                     if resolved.article_url:
-                        self._route = replace(self.target, article_url=resolved.article_url)
+                        self._route = replace(self._route, article_url=resolved.article_url,
+                            publisher_url=resolved.publisher_url or self._route.publisher_url)
                     if resolved.diagnostic:
                         self._note('P2', 'QUERY', resolved.diagnostic)
                 else:
@@ -541,8 +558,9 @@ class PdfDiscovery:
                     refreshed = True
                     yield self._ordered_entries(self._openalex_candidates())
                 if item.url:
+                    version = openalex_pdf_version(item.source_version, item.location_doi, self.target.identity_doi)
                     stable.append(PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', item.url,
-                                               field=item.field, source_version=item.source_version))
+                                               field=item.field, source_version=version))
             yield self._ordered_entries(stable)
             if refreshed or cached.status == 'complete':
                 return
@@ -565,9 +583,7 @@ class PdfDiscovery:
             self._note('P5', 'OPENALEX', error.kind.value)
             return
         preprint = self.target.content_type == 'preprint'
-        for url, version in openalex_pdf_locations(
-                raw, self.target.identity_doi, formal=self.target.content_type in ARTICLE_TYPES,
-                preprint=preprint):
+        for url, version in openalex_pdf_locations(raw, self.target.identity_doi, content_type=self.target.content_type):
             if preprint and not ((location := native_preprint_location(url)) and location.is_pdf):
                 continue
             yield PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', url, source_version=None if preprint else version)
@@ -743,10 +759,20 @@ class PdfDiscovery:
                 self._note(original.stage, original.rule_id, result.diagnostic or 'no-pdf-entry')
                 self._failed = True
             else:
+                redirect = (result.response is not None and result.response.redirect_url is not None
+                            and result.response.status in {301, 302, 303, 307, 308})
                 if candidate.source_version is not None:
                     source_key = body_resource_key(candidate.url)
+                    published_redirect = redirect and candidate.verified_publication_version() is not None
                     following = tuple(replace(item, source_version=candidate.source_version
-                        if body_resource_key(item.url) == source_key else None) for item in following)
+                        if published_redirect or body_resource_key(item.url) == source_key else None) for item in following)
+                if result.response is not None and not redirect and candidate.verified_publication_version() is not None:
+                    # A direct redirect can mirror the PDF. A new link from an
+                    # intermediary on a different site needs its own publication proof.
+                    entry, actual = urlsplit(original.publisher_entry or original.url), urlsplit(result.response.url)
+                    if (not self._route.on_registered_publisher(result.response.url)
+                            and (entry.scheme, entry.netloc) != (actual.scheme, actual.netloc)):
+                        following = tuple(replace(item, publisher_entry=None, source_version=None) for item in following)
                 eligible = tuple(item for item in following
                     if _request_key(item) != key or fresh_reader
                     or result.response is not None and result.response.context_changed)

@@ -78,6 +78,12 @@ Lookup and aggregations return directly. MCP's ASGI transport runs in the
 FastAPI lifespan. The renderer tracks Search History and Workspace resources
 through business invalidations. See [Research Search](research.md).
 
+Conference Keyword Search scopes OpenAlex Works by configured conference
+Sources. Targeted Exact Lookup and Metadata Completion can verify a
+PMLR Location against the issuer's article and proceedings evidence before
+Repository admission or version matching. The saved publisher record carries
+the exact Body candidate into the existing discovery and transfer workflow.
+
 ## Business state subscriptions
 
 The Python process owns a bounded invalidation publisher shared by its workers,
@@ -114,6 +120,13 @@ reconnect and overflow recover from current snapshots.
 The [Paper HTTP contract](http.md#workspace-paper-reads) defines version checks,
 command receipts and repeated invalidations. The [safety guide](safety.md)
 describes authority and resource boundaries.
+
+Research Note reads and saves use the Research Service for both MCP and HTTP.
+The Repository owns Markdown, revision checks and the per-Repository key for
+authenticating exact prior reads. Merge candidates are computed from the
+captured texts after the SQLite transaction. Notes use the owning Workspace or
+Paper invalidation. The desktop editor keeps a draft and its exact Base while
+delivering newer snapshots through the read view. [Research Notes](research.md#research-notes).
 
 ## Browser Service associations
 

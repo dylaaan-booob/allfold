@@ -59,6 +59,18 @@ class PreprintResult(DomainModel):
         return parse_publication_date(value)
 
 
+@dataclass(frozen=True, order=True)
+class DirectIdentity:
+    namespace: str
+    value: str
+
+
+@dataclass(frozen=True)
+class ConfirmedPreprint:
+    primary_identity: DirectIdentity
+    identities: tuple[DirectIdentity, ...]
+
+
 class PaperMetadata(DomainModel):
     model_config = ConfigDict(revalidate_instances="always", str_strip_whitespace=False)
 
@@ -95,6 +107,12 @@ class PaperMetadata(DomainModel):
     preprint_evidence: tuple[EvidenceDate, ...] = ()
     preprint_relations: tuple[ProviderRecordRef, ...] = ()
     first_public_at: str | None = None
+    preprint_versions: tuple[ConfirmedPreprint, ...] = ()
+    openalex_works: tuple[str, ...] = ()
+
+    @property
+    def preprint_identities(self) -> tuple[DirectIdentity, ...]:
+        return tuple(identity for version in self.preprint_versions for identity in version.identities)
 
     @classmethod
     def from_canonical(cls, paper: CanonicalPaper, *, records: tuple[ProviderWorkEvidence, ...] = ()) -> PaperMetadata:
@@ -126,6 +144,8 @@ class PaperMetadata(DomainModel):
                                              preprint_root=paper.metadata.publication_type == "preprint")
         return cls.model_validate(paper.metadata.model_dump() | fields | {
             "discovered_at": paper.workflow.discovered_at, "ordinary_dates": ordinary,
+            "openalex_works": tuple(sorted({value for namespace, value in strong_identifiers(paper.external_ids)
+                                            if namespace == "openalex"})),
             "discovery_facts": facts, "preprint_evidence": proof, "preprints": tuple(preprints),
             "lookups": merge_metadata_lookups((), (lookup for record in records for lookup in record.lookups)),
             "preprint_relations": paper.preprint_relations,
@@ -301,27 +321,6 @@ class ResearchWorkspace:
     removed_at: datetime | None
 
 
-class VocabularyIdentifier(DomainModel):
-    database: NonEmptyStr
-    term_id: NonEmptyStr
-
-
-class ResearchConcept(DomainModel):
-    name: NonEmptyStr
-    terms: tuple[NonEmptyStr, ...] = ()
-    database_identifiers: tuple[VocabularyIdentifier, ...] = ()
-
-
-class ResearchContext(DomainModel):
-    topic: NonEmptyStr | None = None
-    questions: tuple[NonEmptyStr, ...] = ()
-    concepts: tuple[ResearchConcept, ...] = ()
-
-
-@dataclass(frozen=True, order=True)
-class DirectIdentity:
-    namespace: str
-    value: str
 
 
 @dataclass(frozen=True)
@@ -389,6 +388,16 @@ class LiteratureRef:
             raise ValueError("Specify one staging ID or Paper ID")
 
 
+BodyStatus = Literal['not_acquired', 'available', 'missing']
+
+
+@dataclass(frozen=True)
+class EvidenceAvailability:
+    body_status: BodyStatus | None
+    processed_available: bool | None
+    note_available: bool | None
+
+
 @dataclass(frozen=True)
 class LiteratureSummary:
     staging_id: UUID | None
@@ -399,7 +408,9 @@ class LiteratureSummary:
     identity: DirectIdentity | None
     state: Literal["staging", "formal", "excluded", "shared", "unavailable", "conflict"]
     exclusion_id: UUID | None = None
-    body_available: bool | None = None
+    body_status: BodyStatus | None = None
+    processed_available: bool | None = None
+    note_available: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -551,11 +562,18 @@ class PaperRecord:
     identities: tuple[DirectIdentity, ...]
     metadata: PaperMetadata
     material: MaterialRecord | None
+    availability: EvidenceAvailability
     primary_identity: DirectIdentity | None = None
     revision: int = 0
     download: DownloadRecord | None = None
     completion: CompletionRecord | None = None
     version_relations: tuple[VersionRelation, ...] = ()
+
+    @property
+    def target_identities(self) -> tuple[DirectIdentity, ...]:
+        """Direct aliases of the currently displayed publication version."""
+        preprints = set(self.metadata.preprint_identities)
+        return tuple(identity for identity in self.identities if identity not in preprints)
 
     @property
     def body_acquired(self) -> bool:

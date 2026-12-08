@@ -17,7 +17,7 @@ unrelated files. Unknown, unsafe and corrupt storage are refused.
 ## Research Workspaces
 
 Active and Removed Workspaces share one Repository. Remove retains memberships,
-Exclusions, Staging, Context and Search History and stops the Workspace's
+Exclusions, Staging, Workspace Notes and Search History and stops the Workspace's
 active Searches and direct queries. Removed Workspaces reject new research writes. Restore reconciles
 saved memberships with existing exclusions. Membership in either state
 retains the shared Paper. The current selection is a renderer preference.
@@ -32,15 +32,22 @@ the exclusion leaves admission to a subsequent explicit operation. When a new
 alias identifies an already excluded Paper, that Workspace's exclusion applies
 in the identity transaction. For a Removed Workspace it applies on Restore.
 
-Research Topic, Concepts & Vocabulary, Staging and Search History are
-Workspace-owned. Staging has a separate record ID and can refer to an existing
+Workspace Notes, Staging and Search History belong to each Workspace. Staging has a separate record ID and can refer to an existing
 Paper temporarily. That association is outside formal membership and retention
-accounting. Indexed direct aliases qualify Staging and shared Paper matches.
-Select rechecks exclusions and identities before admitting a Paper and clearing
-its staging record. Alias expansion can revoke excluded membership. Scoped
+accounting. A Work-only OpenAlex result remains eligible for Exact Lookup.
+Select rechecks specific publication identities and exclusions before
+admitting the Paper and clearing matching Staging records. Alias expansion can revoke excluded membership. Scoped
 Reset clears temporary records, their temporary History links and cached
 relation facts while keeping the execution's saved counts.
 [Research Search](research.md) describes the actual Search counts and reads.
+
+## Notes
+
+A Workspace Note lives with its Workspace. A Paper Note lives with its Paper and
+is shared across all of its memberships. Each has a Markdown body and its own
+revision. Clearing Markdown keeps the revision boundary. Permanent deletion of
+the owner removes its Note in the same database transaction. Paper retention
+continues to follow formal memberships. [Research Notes](research.md#research-notes).
 
 ## Paper deletion
 
@@ -70,16 +77,17 @@ facts and original Search counts.
 ## Shared Paper fields and materials
 
 A Paper owns objective bibliography, dates and evidence, indexed terms and
-keywords, scholarly relationships and research materials. Direct IDs alone
-establish reliable identity. A formal Paper and its related preprint each
-own their metadata, memberships and originals. See [Paper identity](paper-identity.md).
+keywords, scholarly relationships and research materials. A formal record and
+its reliably confirmed preprint versions share the Paper UUID. Promotion adopts
+the formal bibliography and retains the actual Body source evidence.
+See [Paper identity](paper-identity.md).
 
 Each Paper owns one Body and independently numbered Supplements with stable
 suffixes `body`, `supplement-1`, `supplement-2`, and so on. Each material records
 its current original path, file identity, type, acquisition and source facts.
 Confirming a missing Body advances its generation and changes its current
-availability. Acquisition facts and the metadata freeze survive confirmed
-absence. Repository and file identity checks and task tokens fence stale work.
+availability. The acquisition fact survives confirmed absence. Repository and
+file identity checks and task tokens fence stale work.
 
 The current [processing state and result](document-processing.md) belong to the
 material and its associated original. Successful repair or replacement keeps
@@ -88,7 +96,8 @@ applicable derived files available.
 
 The Library has its own configuration scope. Its Source directory combines
 configured and actual Paper sources with built-in platforms. Configured Journal
-ISSNs supply the default Keyword Search range. arXiv, bioRxiv and medRxiv store
+ISSNs supply the default Keyword Search range. OpenAlex conference Keyword
+Search accepts explicitly selected configured conference Source IDs. arXiv, bioRxiv and medRxiv store
 Categories under their platform identities. Source browsing uses the shared Paper
 associations across Workspaces. Only formal Workspace membership retains a Paper.
 
@@ -104,6 +113,10 @@ version-affecting write. To return to a build that predates the index, restore
 a Repository snapshot from before the upgrade.
 Research list queries project the requested pages and optional abstracts in
 SQLite. Shared Paper metadata supplies summary abstracts for matched records.
+The list projection also reads the current Body association, the processing
+result attached to that original and the Paper Note's saved content flag.
+This snapshot is shared with the desktop Papers Index. Material details check
+the original and current result independently at their managed locations.
 True Repository path changes drain Repository work and advance the shared
 read context. Research Workspace selection changes the list projection while
 shared task authority and Paper IDs persist.

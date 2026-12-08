@@ -17,8 +17,9 @@ Original form output retains the measured
 
 ## Public input and admission
 
-HTTP and MCP target the captured Repository and Paper IDs. First body acquisition
-requires a formal Paper with a reliable direct identity and Abstract. Metadata
+HTTP and MCP target the captured Repository and Paper IDs. First Body acquisition
+requires a reliable direct Paper identity and Abstract. Native preprint Download
+uses a verified native entry. Metadata
 Completion may still be running. Repair and replacement carry the current material
 ID and original task ID. The material ID stays stable after a successful association.
 Cancel carries the exact task ID and attempt. Supplement Download accepts one
@@ -30,14 +31,46 @@ Admission uses the current Repository host, Paper gate and scheduler:
 | --- | --- |
 | Current body is available | Ordinary acquisition returns the existing material. Open and Locate are separate actions. |
 | Captured body is missing | Explicit repair can Download or Import a new original. |
-| Current body is available and replacement is authorized | Use the exact material and original task IDs. The existing association survives until the new original commits. |
+| A Body or Supplement is available and replacement is authorized | Use the exact material and original task IDs. The existing association survives until the new original commits. |
 | A write already owns the material target | The owner remains through actual settlement. Independent Supplements and Metadata Completion keep their own owners. |
 | Failed, cancelled or interrupted attempt | An explicit repair or replacement retry settles the preceding attempt's owned output before admission. If cleanup cannot be confirmed, the previous proof stays available. An initial Body retry can proceed once the old writer has closed, using a new attempt path. |
 
 Each reservation owns the applicable discovery, transfer and cleanup. Membership,
-exclusion and Workspace selection leave shared task authority intact. The first
-successful body association freezes bibliography, Abstract, dates, terms and own
-relationships. Availability and the historical freeze remain independent.
+exclusion and Workspace selection leave shared task authority intact. Metadata
+Completion continues during Body acquisition under its own evidence and task checks.
+
+## Automatic formal Body
+
+Promotion and a first Select that already confirms both versions consider the
+formal publication for automatic Download. Committed Search or Completion
+evidence can supply a missing Abstract or entry within its originating Repository
+lifetime. The Repository records the automatic attempt for the concrete formal
+identity in the same transaction as task admission. Reads, repeated discovery and
+startup leave the attempt's result available. Use the explicit Body action after
+failure or cancellation.
+
+Admission checks the actual original. A Paper without an original starts an
+initial Download. A confirmed missing original requires Repair. A readable
+original with preprint evidence qualifies for Replace. A saved readable
+publication is reused. A readable original with unknown version stays available
+for inspection and explicit Replace.
+
+The previous Body task loses association authority when the current publication
+changes. The formal task waits for the old writer and its resources to release.
+Supplement acquisition and Markdown Note revisions follow their own task and
+material identities. A Body acquisition can proceed during same-version metadata
+enrichment when its captured version and candidate identities still qualify.
+
+An automatic formal Download can associate a PDF from a verified publication
+entry or an exact-record PDF link with evidence for the published version.
+Publisher-registered article pages can qualify their declared main PDF, including
+the same publisher's canonical URL after a redirect. A verified PDF entry can
+redirect directly to a mirror. A new link from an off-publisher intermediary
+needs its own version evidence. An OpenAlex PDF qualifies as published when the
+same Location identifies the target DOI and reports the published version.
+Details retain the acquired original's version evidence. Only a successful
+association changes the current original and retires its previous processed
+result. The new PDF starts [Document Processing](document-processing.md).
 
 ## Supplement and Import
 
@@ -54,6 +87,11 @@ original stays in place. Each Paper has one `<paper UUID>-body` and individual
 `<paper UUID>-supplement-N` material IDs. Supplement numbers reserve distinct
 materials in admission order. Display names and reported file versions are facts
 about the current original. Pass a version only when known for that original.
+
+Research MCP can replace a selected Supplement by public URL or local handoff.
+A successful replacement retires the superseded original and its processed
+result after the new association commits. A replacement PDF enters document
+processing with the same material ID. Other material targets stay independent.
 
 Download admission does not require a mapped or prepared Service. Ordinary URLs,
 stable cached candidates and public Reader/native entries use the normal shared
@@ -78,10 +116,10 @@ Paper/attempt loss, user cancellation and parent expiry still end the Download.
 Completed transfers go directly to the existing publication/association path,
 without a Service post-check. Other Paper tasks retain their own admission rules.
 
-The captured Repository root, UUID, task, stable Primary Identity and current
-original stay authoritative through completion. Later aliases leave that
-authority intact. A candidate remains subject to the identity evidence captured
-for its transfer.
+A Body reservation binds the Repository root and UUID, task, concrete primary
+identity and original generation through association. Later qualifying aliases
+retain that authority. A candidate remains subject to the identity evidence
+captured for its transfer.
 Optional OpenAlex credentials and authorization are captured at task
 initialization. The query registers its dependency when reached. Revoked access
 fails that source and leaves independent candidates available in the original
@@ -99,6 +137,11 @@ page request. Explicit Referer, native actions and trusted initial candidate
 context remain unchanged. Session transport keeps its existing origin and
 HTTPS downgrade projection. Reader/response continuations retain their supplied
 context, including an intentional absent Referer.
+
+For a verified DOI-free PMLR publication, the publisher's own article page
+supplies the target key and Body URL. P2 accepts the corresponding article PDF
+on PMLR or its official volume repository. The saved source records the
+published version after successful transfer.
 
 `PdfDiscovery` owns source order, de-duplication, reader/redirect chains and the
 remaining parent budget. After the EBSCO opportunity below, P1

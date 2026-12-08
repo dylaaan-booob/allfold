@@ -247,7 +247,7 @@ def _paper_identity(paper, confirmed_article_url):
     identity = {}
     if paper.primary_identity is not None and paper.primary_identity.namespace == 'doi':
         identity['doi'] = paper.primary_identity.value
-    aliases = [item.value for item in paper.identities
+    aliases = [item.value for item in paper.target_identities
                if item.namespace == 'doi' and item.value != identity.get('doi')]
     if aliases:
         identity['doi_aliases'] = aliases

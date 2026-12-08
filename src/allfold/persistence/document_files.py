@@ -85,33 +85,38 @@ def _disposal(parent):
                 os.rmdir(name, dir_fd=parent)
 
 
-def _files(root, image_names, *, sync=False):
+def _files(root, image_names, *, sync=False, expected=None):
     """Verify exact group contents and record the physical file objects."""
-    if set(os.listdir(root)) != {*_DOCUMENTS, 'assets'}:
-        raise UnsafePaperDatabase('Document output does not contain the expected files')
+    directory = list(_directory_identity(root))
+    if expected is not None and directory != expected['directory']:
+        raise UnsafePaperDatabase('Document result directory changed')
+    if set(os.listdir(root)) - {*_DOCUMENTS, 'assets'}:
+        raise UnsafePaperDatabase('Document output has unexpected entries')
     with _directory('assets', root) as assets:
-        assets_identity = _directory_identity(assets)
-        if set(os.listdir(assets)) != set(image_names):
-            raise UnsafePaperDatabase('Document output has missing or unexpected images')
+        assets_identity = list(_directory_identity(assets))
+        if expected is not None and assets_identity != expected['assets']:
+            raise UnsafePaperDatabase('Document result assets directory changed')
+        if set(os.listdir(assets)) - set(image_names):
+            raise UnsafePaperDatabase('Document output has unexpected images')
         files = {}
         for parent, names in ((root, _DOCUMENTS), (assets, image_names)):
             for name in names:
                 info = _regular(name, parent)
                 if name != 'document.md' and info.st_size == 0:
                     raise UnsafePaperDatabase('A required document output is empty')
-                if sync:
-                    fd = os.open(name, _READ, dir_fd=parent)
-                    try:
-                        if identity(os.fstat(fd)) != identity(info):
-                            raise UnsafePaperDatabase('Document output changed before sync')
+                fd = os.open(name, _READ, dir_fd=parent)
+                try:
+                    if identity(os.fstat(fd)) != identity(info):
+                        raise UnsafePaperDatabase('Document output changed while opening it')
+                    if sync:
                         os.fsync(fd)
-                    finally:
-                        os.close(fd)
+                finally:
+                    os.close(fd)
                 files[name] = list(identity(info))
         if sync:
             os.fsync(assets)
             os.fsync(root)
-    return dict(directory=list(_directory_identity(root)), assets=list(assets_identity), files=files)
+    return dict(directory=directory, assets=assets_identity, files=files)
 
 
 def _result_images(result):
@@ -180,9 +185,17 @@ class DocumentFiles:
                 raise UnsafePaperDatabase('Document result directory changed')
             return self.path / name
 
+    def checked_location(self, result):
+        try:
+            return True, self.locate(result)
+        except FileNotFoundError:
+            return False, None
+        except (OSError, UnsafePaperDatabase, ValueError):
+            return None, None
+
     @staticmethod
     def _verify_result(root, result):
-        if _files(root, _result_images(result)) != {key: result[key] for key in ('directory', 'assets', 'files')}:
+        if _files(root, _result_images(result), expected=result)['files'] != result['files']:
             raise UnsafePaperDatabase('Document result objects changed')
 
     def retire(self, result):

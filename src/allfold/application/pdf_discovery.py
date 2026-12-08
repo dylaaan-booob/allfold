@@ -20,7 +20,7 @@ from allfold.source_identity import PreprintPlatform
 
 def saved_pdf_target(paper):
     """Capture direct identity and only source evidence bound to that Paper."""
-    direct = tuple((item.namespace, item.value) for item in paper.identities)
+    direct = tuple((item.namespace, item.value) for item in paper.target_identities)
     primary = paper.primary_identity
     doi = primary.value if primary is not None and primary.namespace == 'doi' else None
     content_type = {'journal': 'journal-article', 'conference': 'conference-paper',
@@ -31,7 +31,11 @@ def saved_pdf_target(paper):
         and not (doi and fact.target_doi and fact.target_doi != doi))
     source = paper.metadata.source_identity
     platform = source.platform if content_type == 'preprint' and isinstance(source, PreprintPlatform) else None
-    target = PdfTarget(str(paper.id), doi=doi, platform=platform, content_type=content_type, direct_identities=direct)
+    publisher_url = next((link.url for fact in facts if doi and fact.source == 'crossref' and fact.target_doi == doi
+                          for link in fact.links if link.kind == 'landing' and link.field == 'resource.primary.URL'
+                          and not hosted_preprint_url(link.url)), None)
+    target = PdfTarget(str(paper.id), doi=doi, platform=platform, content_type=content_type,
+                       direct_identities=direct, publisher_url=publisher_url)
     if content_type == 'preprint':
         if platform is None and target.preprint_identity is None:
             dois = {identifier for value in target.direct_dois if (identifier := native_rxiv_doi(value))}

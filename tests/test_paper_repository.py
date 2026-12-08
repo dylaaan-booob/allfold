@@ -69,7 +69,7 @@ def test_version_peer_admission_earlier_date_and_deletion_publish_affected_paper
         preprint_workspace = library.create_workspace('Preprint')
         formal = library.admit_paper(formal_workspace.id, direct_ids=ExternalIds(doi='10.5555/formal', openalex='W12'),
             metadata=PaperMetadata(title='Formal', publication_type='journal', publication_date='2026-04',
-                associations=(ProviderRecordRef(provider='arxiv', record_id=arxiv, kind='hosted_location'),))).paper
+                associations=(ProviderRecordRef(provider='arxiv', record_id=arxiv, relation='preprint', kind='version_relation'),))).paper
         create(library, pmid='123')
 
         def projected():
@@ -172,7 +172,7 @@ def test_legacy_version_index_upgrade_keeps_papers_and_observes_other_writers(tm
         workspace = library.create_workspace('Versions')
         formal = library.admit_paper(workspace.id, direct_ids=ExternalIds(doi='10.5555/formal', openalex='W12'),
             metadata=PaperMetadata(title='Formal', publication_type='journal',
-                associations=(ProviderRecordRef(provider='arxiv', record_id=arxiv, kind='hosted_location'),))).paper
+                associations=(ProviderRecordRef(provider='arxiv', record_id=arxiv, relation='preprint', kind='version_relation'),))).paper
     with sqlite3.connect(path) as old_writer:
         old_writer.execute('DROP TRIGGER paper_version_peer_insert')
         old_writer.execute('DROP TRIGGER paper_version_peer_update')
@@ -217,7 +217,7 @@ def test_legacy_version_index_upgrade_keeps_papers_and_observes_other_writers(tm
 
 @pytest.mark.parametrize("ids", [
     {"pmid": "https://pubmed.ncbi.nlm.nih.gov/12345/"}, {"wos": "wos:12345"},
-    {"openalex": "https://openalex.org/W12345"}, {"pmcid": "pmc12345"},
+    {"pmcid": "pmc12345"},
     {"arxiv": "https://arxiv.org/abs/2401.12345v2"}, {"europe_pmc": "med:12345"},
     {"biorxiv": "10.1101/2026.01.01.123456"}, {"medrxiv": "10.1101/2026.01.01.123457"},
 ])
@@ -504,4 +504,6 @@ def test_primary_identity_and_all_formal_ids_survive_multi_identity_capture(libr
     library.exclude(research_fixture(library).id, direct_ids=ExternalIds(doi='10.1234/primary'))
     saved = library.get(paper.id)
     assert saved.primary_identity == paper.primary_identity
-    assert set(saved.identities) == {DirectIdentity('doi', '10.1234/primary'), *identities}
+    assert set(saved.identities) == {DirectIdentity('doi', '10.1234/primary'), identities[0]}
+    assert saved.metadata.openalex_works == ('W123',)
+    assert library.match(ExternalIds(openalex='W123')) is None

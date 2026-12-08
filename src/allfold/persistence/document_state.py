@@ -52,4 +52,5 @@ def processing_payload(material, *, result_available=None, ended_before_save=Fal
     reason = 'The document task ended before its status could be saved.' if ended_before_save else state.get('reason')
     return dict(status=status, task_id=state['task_id'], reason=reason,
                 warnings=state.get('warnings', []), can_cancel=status in ACTIVE_PROCESSING,
-                result_id=result['task_id'] if result else None, result_available=result_available)
+                result_id=result['task_id'] if result else None, result_available=result_available,
+                result_source_version=material.source_version if result else None)

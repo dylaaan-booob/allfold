@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from threading import Event, RLock, local
 from urllib.parse import quote, urlencode
 
-from allfold.identifiers import normalize_doi, normalize_external_id, valid_doi
+from allfold.identifiers import PMLR_ORIGIN, normalize_doi, normalize_external_id, valid_doi
 from allfold.progress import ProgressEvent, ActivityUpdate, ActivityKind
 from allfold.models import ProviderWorkEvidence, with_metadata_lookup
 from allfold.providers.provider_http import (
@@ -17,10 +17,10 @@ from allfold.providers.provider_http import (
 DISCOVERY_PROVIDERS = ('pubmed', 'openalex')
 SUPPLEMENT_PROVIDERS = ('europe_pmc', 'crossref', 'arxiv', 'biorxiv', 'medrxiv')
 PROVIDERS = DISCOVERY_PROVIDERS + SUPPLEMENT_PROVIDERS
-RESEARCH_ONLY_PROVIDERS = ('mesh', 'lcsh', 'opencitations')
+RESEARCH_ONLY_PROVIDERS = ('mesh', 'lcsh', 'opencitations', 'pmlr')
 BASE_URLS = {'pubmed':'https://eutils.ncbi.nlm.nih.gov/entrez/eutils', 'openalex':'https://api.openalex.org', 'europe_pmc':'https://www.ebi.ac.uk/europepmc/webservices/rest', 'crossref':'https://api.crossref.org', 'arxiv':'https://export.arxiv.org', 'biorxiv':'https://api.biorxiv.org', 'medrxiv':'https://api.biorxiv.org'}
 BASE_URLS.update(mesh='https://id.nlm.nih.gov/mesh', lcsh='https://id.loc.gov',
-                 opencitations='https://api.opencitations.net/index/v2')
+                 opencitations='https://api.opencitations.net/index/v2', pmlr=PMLR_ORIGIN)
 
 
 @dataclass(frozen=True)
@@ -148,7 +148,8 @@ class DiscoveryClient:
         if interval is None:
             interval = 0.11 if provider == 'pubmed' and api_key else 0.35
         self._reader = ProviderReadClient(provider, api_key=api_key, interval=interval,
-            cancel_event=self.cancel, guard=lambda: self.request_guard and self.request_guard(), **http_options)
+            cancel_event=self.cancel, guard=lambda: self.request_guard and self.request_guard(),
+            allow_html=provider == 'pmlr', **http_options)
         self.page_size = max(1, min(page_size, 1000))
         self.cache = {}
         self._cache_lock = RLock()
@@ -273,8 +274,10 @@ class DiscoveryClient:
                 return self._reader.http.build_request('POST', url, data=dict(params, api_key=self.api_key))
             return self._reader.http.build_request('GET', url, params=params, headers=headers)
 
+        publisher_html = self.provider == 'pmlr' and response_format == 'html'
+
         def decode(response):
-            if response_format == "xml":
+            if response_format == "xml" or publisher_html:
                 return response.text
             if response_format == "json_array":
                 return array_json(self.provider, response)

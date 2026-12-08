@@ -3,8 +3,10 @@ from concurrent.futures import Future
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace, field
 from hashlib import sha256
+import logging
 import time
 from types import SimpleNamespace
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -14,13 +16,16 @@ from allfold.application.paper_task_state import body_source_payload
 from allfold.application.pdf_discovery import saved_pdf_target
 from allfold.pagination import fetch_limit, next_offset, sqlite_page
 from allfold.pdf_discovery import CandidateResult, CurrentResponse, PdfDiscovery, PdfSourceReadError, SUPPORTED_PDF_TARGET_TYPES
-from allfold.pdf_rules import PdfCandidate, PdfTarget, PdfRuleInputs
+from allfold.pdf_facts import hosted_preprint_url
+from allfold.pdf_rules import ARTICLE_TYPES, PdfCandidate, PdfTarget, PdfRuleInputs
 from allfold.pdf_responses import access_limited, parse_current_response, reader_context
 from allfold.persistence.body_files import ManagedBodyFiles, PDF_SIGNATURE
 from allfold.persistence.local_body_files import CurrentBodyFile, material_available
 from allfold.persistence.material_imports import ImportSource, create_handoff
+from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.paper_models import MaterialId, MaterialRecord
 from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, PaperStorageError
+from allfold.persistence.safe_write import ContentChangedError
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 from allfold.recovery_diagnostics import SCHEMA
 
@@ -36,7 +41,10 @@ _PUBLIC_MATERIAL_REASONS = frozenset(SCHEMA['fields']['pdf_reason']['enum']) | {
     'failed', 'local_failure', 'closed', 'submission-failed', 'submission_failed', 'cleanup-unconfirmed',
     'output-cleanup', 'material-file', 'incomplete-import', 'redirect-location',
     'supplement-response', 'supplement-transport', 'incomplete-response',
+    'version-changed',
 }
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _material_reason(reason):
@@ -67,7 +75,7 @@ class _BodyRequest:
     public_transfer: object = field(default=None, repr=False)
     captured_paper: PaperRecord | None = field(default=None, repr=False)
     require_abstract: bool = False
-    on_body_acquired: object = field(default=None, repr=False)
+    formal_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -110,7 +118,9 @@ class MaterialPage:
 
 @dataclass(frozen=True)
 class MaterialLocation:
-    status: str
+    status: Literal['available', 'missing', 'uncheckable']
+    original_task_id: UUID
+    source_version: str | None
     path: str | None = None
 
 
@@ -136,6 +146,8 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
         if registry._identity != registry._path_identity():
             raise StaleWriteError('Workspace path or database was replaced')
         is_pdf = files.verify_published(output, size_bytes)
+        if reservation.body_request.formal_only and not is_pdf:
+            raise MaterialTransferError('non-pdf')
         replaced = repository.material(reservation.paper_id, token.expected_material_id) if token.expected_material_id else None
         paper = repository.complete_download(token, size_bytes=size_bytes, is_pdf=is_pdf, source_url=source_url,
             pdf_source=pdf_source, fallback_used=fallback_used, source_version=source_version,
@@ -146,11 +158,6 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
                 registry.on_original_associated(registry, paper.id, token.material_id, replaced)
             except Exception as error:
                 registry._fault(reservation, 'document-processing-admission', error)
-    if token.kind == 'body' and reservation.body_request.on_body_acquired is not None:
-        try:
-            reservation.body_request.on_body_acquired(paper.repository_id, paper.id)
-        except Exception as error:
-            registry._fault(reservation, 'completion-stop', error)
     if replaced is not None:
         try:
             files.retire_replaced_original(output, replaced)
@@ -201,6 +208,8 @@ def _finish_unpublished(reservation, repository, result):
             result = BodyResult('local_failure', candidate_result=CandidateResult('local_failure', diagnostic='output-cleanup'))
     cancelled = result.status in {'cancelled', 'stale', 'expired'}
     reason = result.candidate_result.diagnostic if result.candidate_result and not cancelled else None
+    if cancelled and reservation.cancel_reason == 'version-changed':
+        reason = reservation.cancel_reason
     with registry.paper_gate():
         repository.finish_download(reservation.download_token, status='cancelled' if cancelled else 'failed',
                                    reason=reason or result.status)
@@ -311,12 +320,17 @@ def _consume_access(reservation, repository, files, candidate, progress, *, disp
         with reservation.registry.access_operation(reservation, candidate.access) as operation:
             result, output, final_url = _consume(operation, repository, files, candidate, progress,
                 dispatched=dispatched, recover_service=recover_service)
-            if (output is not None and result.pdf_type and result.transfer_complete
-                    and not candidate.accepts_transfer(final_url)):
+            rejected = None
+            if output is not None and result.pdf_type and result.transfer_complete:
+                if not candidate.accepts_transfer(final_url):
+                    rejected = 'source-failed'
+                elif reservation.body_request.formal_only and candidate.verified_publication_version() is None:
+                    rejected = 'unverified-publication-version'
+            if rejected:
                 files.cleanup(output)
                 repository.record_download_output(reservation.download_token, None)
                 reservation.output = None
-                result, output, final_url = CandidateResult.failed(), None, ''
+                result, output, final_url = CandidateResult.failed(rejected), None, ''
             elif result.response is not None and not candidate.accepts_url(result.response.url):
                 result = CandidateResult.failed()
             operation.transfer_complete = result.pdf_type and result.transfer_complete
@@ -413,6 +427,7 @@ def _consume(reservation, repository, files, candidate, progress, *, dispatched,
         payload['recover_service'] = True
     with registry.paper_gate():
         registry._require_live(reservation)
+        registry._require_reservation(reservation, repository)
         future = registry.bridge.execute('stream_paper_body', payload, progress)
         if not isinstance(future, Future):
             raise TypeError('Body transport requires a real native Future')
@@ -715,10 +730,12 @@ def _run(reservation, request, progress):
                             value['attempt'], origin=value['origin'], fallback=value['fallback'], service_id=value.get('service_id')))
                     discovery = coordinator.run(consume)
                     if discovery.status == 'transferred':
+                        candidate = discovery.candidate
+                        version = (candidate.verified_publication_version() if request.formal_only else
+                                   candidate.transferred_version(transferred['final_url']))
                         saved = complete_attempt(reservation, repository, files, transferred['output'],
                             source_url=_source_projection(transferred['final_url']), pdf_source=discovery.pdf_source,
-                            fallback_used=discovery.fallback_used,
-                            source_version=discovery.candidate.transferred_version(transferred['final_url']))
+                            fallback_used=discovery.fallback_used, source_version=version)
                         result = BodyResult('completed', saved, CandidateResult.pdf(transfer_complete=True))
                         _record_source(reservation, discovery.pdf_source, discovery.candidate.rule_id, 'transferred',
                             coordinator.source_attempt,
@@ -736,6 +753,8 @@ def _run(reservation, request, progress):
                         result = BodyResult('failed', candidate_result=CandidateResult.failed(reason or 'no-pdf-candidates'))
                     if discovery.status == 'exhausted':
                         result = replace(result, terminal_reason='no-pdf-candidates')
+            except MaterialTransferError as error:
+                result = BodyResult('failed', candidate_result=CandidateResult.failed(str(error)))
             except (TimeoutError, ProviderBudgetExceeded):
                 result = BodyResult('expired')
             except Cancelled:
@@ -795,12 +814,15 @@ def _settled(reservation, actual):
         reservation.future.set_exception(failure)
     else:
         reservation.future.set_result(result)
+    if reservation.download_token.kind == 'body':
+        registry.resume_formal_body(reservation.paper_id)
 
 
 def _discard(reservation, reason):
     try:
         with reservation.registry._repository() as repository:
-            repository.finish_download(reservation.download_token, status='cancelled', reason=reason)
+            repository.finish_download(reservation.download_token, status='cancelled',
+                reason=reservation.cancel_reason if reservation.cancel_reason == 'version-changed' else reason)
     finally:
         _consume_handoff(reservation)
     return BodyResult('expired' if reason == 'expired' else 'cancelled')
@@ -809,7 +831,7 @@ def _discard(reservation, reason):
 def submit_body_download(host, paper, *, candidates=None, service_id=None, caller_deadline=None, progress=None,
                          target=None, facts=(), http_options=None, service_reason=None, service_ids=(), inputs=None,
                          mode='initial', expected_material_id=None, filename=None, require_abstract=False,
-                         on_body_acquired=None):
+                         formal_only=False):
     """Trusted composition entry; public callers supply identities through the service."""
     inputs = inputs if inputs is not None else host.capture_inputs()
     registry = host.current(inputs=inputs)
@@ -823,7 +845,7 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
                 return BodyResult('completed', current)
     primary = paper.primary_identity
     primary_doi = primary.value if primary is not None and primary.namespace == 'doi' else None
-    direct = tuple((item.namespace, item.value) for item in paper.identities)
+    direct = tuple((item.namespace, item.value) for item in paper.target_identities)
     if candidates is not None:
         candidates = tuple(candidates)
         if not candidates or not isinstance(candidates[0], PdfCandidate):
@@ -849,7 +871,7 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
             service_reason or ('service-unassigned' if service_id is None and not is_preprint else None),
             tuple(service_ids or ((service_id,) if service_id else ())), mode=mode,
             expected_material_id=expected_material_id, filename=filename, captured_paper=paper, require_abstract=require_abstract,
-            on_body_acquired=on_body_acquired))
+            formal_only=formal_only))
     return _schedule_material(reservation, _run, progress)
 
 
@@ -919,8 +941,75 @@ class BodyDownloadService:
     """Qualify shared Paper material operations through the Repository host."""
     def __init__(self, host, *, http_options=None, supplement_transport=None):
         self.host, self.http_options = host, http_options
-        self.on_body_acquired = None
         self.supplement_transport = supplement_transport
+
+    def start_formal(self, repository_id, paper_id, *, origin, original_registry=None):
+        """Consider a formal Body after a committed Select or version change."""
+        stop = None
+        try:
+            with self.host.settings_lock:
+                origin.verify()
+                if original_registry is not None and self.host.peek() is not original_registry:
+                    return
+                inputs = self.host.capture_inputs()
+                if inputs.workspace_database != origin.workspace_database:
+                    return
+                registry = self.host.current(inputs=inputs)
+                if registry.repository_id != repository_id:
+                    return
+                with registry.paper_gate(), registry._repository() as repository:
+                    paper = repository.get(paper_id)
+                    if not paper.metadata.preprint_versions or paper.primary_identity is None:
+                        return
+                    if repository.formal_body_attempted(paper.id, paper.primary_identity):
+                        return
+                    waiting, stop = registry.defer_formal_body(paper,
+                        lambda: self.start_formal(repository_id, paper_id, origin=inputs, original_registry=registry))
+                    if not waiting and registry.bridge is not None and registry.bridge.connected:
+                        self._admit_formal(repository, paper, inputs)
+        except (ContentChangedError, PaperStorageError, OSError, RuntimeError, ValueError) as error:
+            _LOGGER.debug('Automatic formal Body could not start: %s', type(error).__name__)
+        finally:
+            if stop is not None:
+                registry.signal_cancel_targets((stop,))
+
+    def _admit_formal(self, repository, paper, inputs):
+        target, facts = saved_pdf_target(paper)
+        if target.content_type not in ARTICLE_TYPES or not (target.article_url or any(fact.candidates for fact in facts)):
+            return
+        if paper.body is not None:
+            paper = self._observe_body(repository, paper)
+        material = paper.material
+        if material is None:
+            if not paper.metadata.abstract:
+                return
+            mode = 'initial'
+        elif not material.available:
+            mode = 'repair'
+        elif ((material.source_version or '').casefold() == 'preprint'
+              or material.acquisition == 'download' and hosted_preprint_url(material.reference.source_url)):
+            mode = 'replace'
+        else:
+            return
+        expected = material.material_id if material is not None else None
+        self._download(paper, inputs, target, facts, mode=mode, expected_material_id=expected, formal_only=True)
+
+    def metadata_updated(self, before, after, *, origin):
+        if after.metadata.preprint_versions and (
+                before.primary_identity != after.primary_identity
+                or before.target_identities != after.target_identities
+                or before.metadata.preprint_versions != after.metadata.preprint_versions
+                or not before.metadata.abstract and after.metadata.abstract
+                or before.metadata.discovery_facts != after.metadata.discovery_facts):
+            self.start_formal(after.repository_id, after.id, origin=origin)
+
+    def _download(self, paper, inputs, target, facts, *, mode, expected_material_id=None, filename=None,
+                  formal_only=False):
+        service_id, reason, service_ids = self._service(paper, inputs.browser)
+        return submit_body_download(self.host, paper, target=target, facts=facts, service_id=service_id,
+            service_reason=reason, service_ids=service_ids, inputs=inputs, http_options=self.http_options,
+            mode=mode, expected_material_id=expected_material_id, filename=filename, require_abstract=True,
+            formal_only=formal_only)
 
     def _service(self, paper, browser):
         from allfold.application.browser_services import paper_access_scope
@@ -943,8 +1032,7 @@ class BodyDownloadService:
         """Start one new acquisition. Selected paths are supplied only by trusted native code."""
         if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
                 or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')
-                or (expected_original_task_id is None) != (mode == 'initial')
-                or kind == 'supplement' and mode == 'replace'):
+                or (expected_original_task_id is None) != (mode == 'initial')):
             raise ValueError('Invalid material target')
         if filename is None and selected_path is not None:
             from pathlib import Path
@@ -992,12 +1080,9 @@ class BodyDownloadService:
             if kind == 'body' and mode == 'initial' and not paper.metadata.abstract:
                 raise InvalidPaperState('Initial body acquisition requires an Abstract')
             if kind == 'body' and operation == 'download':
-                service_id, reason, service_ids = self._service(paper, inputs.browser)
                 target, facts = saved_pdf_target(paper)
-                return submit_body_download(self.host, paper, target=target, facts=facts, service_id=service_id,
-                    service_reason=reason, service_ids=service_ids, inputs=inputs, http_options=self.http_options,
-                    mode=mode, expected_material_id=expected_material_id, filename=filename, require_abstract=True,
-                    on_body_acquired=self.on_body_acquired)
+                return self._download(paper, inputs, target, facts,
+                    mode=mode, expected_material_id=expected_material_id, filename=filename)
             source, transfer = None, None
             if operation == 'import':
                 try:
@@ -1014,11 +1099,11 @@ class BodyDownloadService:
                 transfer = (self.supplement_transport() if self.supplement_transport is not None
                             else PublicMaterialTransfer(workflow=inputs.config.workflow))
             request = _BodyRequest(paper.primary_identity, None,
-                direct=tuple((item.namespace, item.value) for item in paper.identities),
+                direct=tuple((item.namespace, item.value) for item in paper.target_identities),
                 prior_attempt=paper.download.token.attempt if paper.download else 0,
                 kind=kind, operation=operation, mode=mode, expected_material_id=expected_material_id,
                 filename=filename, source_version=source_version, url=url, import_source=source, public_transfer=transfer,
-                require_abstract=True, on_body_acquired=self.on_body_acquired)
+                require_abstract=True)
             reservation = registry.reserve_body_download(paper.id, expected_token=paper.token,
                 body_request=request, inputs=inputs)
             if transfer is not None:
@@ -1084,14 +1169,20 @@ class BodyDownloadService:
             with registry.paper_gate() if registry is not None else nullcontext():
                 paper_id = UUID(str(paper_id))
                 material = repository.material(paper_id, material_id)
+                evidence = dict(original_task_id=material.original_task_id, source_version=material.source_version)
                 if not material.available:
-                    return MaterialLocation('missing')
-                with CurrentBodyFile(repository.workspace, material,
-                        expected_workspace=repository.database_identity[0]) as current:
-                    if current.verify():
-                        return MaterialLocation('available', str(current.workspace.joinpath(*current.parts)))
+                    return MaterialLocation('missing', **evidence)
+                with ExitStack() as files:
+                    try:
+                        current = files.enter_context(CurrentBodyFile(repository.workspace, material,
+                            expected_workspace=repository.database_identity[0]))
+                        available = current.verify()
+                    except (OSError, UnsafePaperDatabase):
+                        return MaterialLocation('uncheckable', **evidence)
+                    if available:
+                        return MaterialLocation('available', path=str(current.workspace.joinpath(*current.parts)), **evidence)
                     repository.mark_material_missing(paper_id, material)
-                    return MaterialLocation('missing')
+                    return MaterialLocation('missing', **evidence)
 
     def cancel(self, paper_id, repository_id, task_id, attempt, *, inputs=None):
         if type(attempt) is not int:

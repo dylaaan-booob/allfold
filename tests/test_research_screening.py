@@ -6,7 +6,7 @@ import pytest
 
 from allfold.models import ExternalIds, MetadataSource, ProviderRecordRef
 from allfold.persistence.paper_database import DATABASE_NAME
-from allfold.persistence.paper_models import LiteratureRef, ResearchContext, SearchCandidate
+from allfold.persistence.paper_models import LiteratureRef, SearchCandidate
 from allfold.persistence.paper_repository import PaperMetadata, PaperRepository, PaperStorageError, StaleWriteError
 
 
@@ -140,7 +140,7 @@ def test_exclusion_undo_keeps_search_history_without_restoring_prior_literature(
         assert repository.get_search_history(first.id, search).new_count == 1
 
 
-def test_search_only_changes_reliable_aliases_after_a_body_has_ever_been_acquired(tmp_path):
+def test_search_adds_dated_evidence_and_aliases_with_an_acquired_body(tmp_path):
     from datetime import datetime, timedelta, timezone
     from library_helpers import seed_body
 
@@ -167,24 +167,11 @@ def test_search_only_changes_reliable_aliases_after_a_body_has_ever_been_acquire
             "ordinary_dates": ("2026-01-08",), "abstract": "A different abstract"}))
         repository.save_search_batch(workspace.id, search, (candidate,), retrieved_count=1)
         current = repository.get(paper.id)
-        assert current.metadata == missing.metadata and current.material == missing.material
+        assert current.metadata.abstract == missing.metadata.abstract
+        assert current.metadata.ordinary_dates == ("2026-01-08",)
+        assert current.material == missing.material
         assert repository.match(ExternalIds(pmid="701")).id == paper.id
         assert changes[-1].paper_ids == {paper.id} and changes[-1].workspace_ids == {workspace.id}
-
-
-def test_context_revision_is_independent_and_guards_even_an_identical_stale_write(tmp_path):
-    with PaperRepository.create(tmp_path) as repository:
-        first = repository.create_workspace("First")
-        second = repository.create_workspace("Second")
-        initial, _ = repository.get_context_snapshot(first.id)
-        context = ResearchContext(topic="New question")
-        with PaperRepository.open(tmp_path) as editor:
-            editor.set_research_context(first.id, context, expected_revision=initial)
-        repository.rename_workspace(first.id, "Renamed")
-        with pytest.raises(StaleWriteError):
-            repository.set_research_context(first.id, context, expected_revision=initial)
-        assert repository.get_context_snapshot(first.id) == (initial + 1, context)
-        assert repository.get_context_snapshot(second.id) == (0, ResearchContext())
 
 
 @pytest.mark.parametrize("deleted", [False, True])

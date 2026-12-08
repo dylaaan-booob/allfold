@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const navigation = $('research-navigation'), panel = $('research-view'), content = $('research-content');
-  const status = $('research-result');
+  const status = $('research-result'), noteRoot = $('workspace-note');
   const path = '/api/research/workspaces', pageSize = 40;
   let target, tab = 'literature', view = 'reader', offset = 0, searchId, results = 'current_results';
   let version = 0, reading, again = false, pending = false, notice = '';
@@ -28,7 +28,7 @@
   }
   function effectiveView() {
     if (tab === 'literature') return view;
-    if (tab === 'context') return 'context';
+    if (tab === 'workspace_note') return tab;
     return searchId ? results : 'search_history';
   }
   function active() {
@@ -52,6 +52,8 @@
     navigation.hidden = !workspaceVisible || !target;
     panel.hidden = navigation.hidden || effectiveView() === 'reader';
     $('list-content').toggleAttribute('data-research-panel', !panel.hidden);
+    noteRoot.hidden = panel.hidden || tab !== 'workspace_note';
+    content.hidden = status.hidden = !noteRoot.hidden;
   }
   function repaint() {
     version++;
@@ -79,20 +81,24 @@
   }
   async function refresh() {
     if (!active() || pending) return;
+    if (tab === 'workspace_note') {
+      window.workspaceNote.setTarget(target);
+      void window.workspaceNote.refresh();
+      return;
+    }
     if (reading) {
       again = true;
       return;
     }
     const request = {controller: new AbortController()};
     reading = request;
-    const scope = effectiveView(), positions = scope === 'context' ? {} : {offset, limit: pageSize};
+    const scope = effectiveView(), positions = {offset, limit: pageSize};
     if (searchId && tab === 'history') positions.search_id = searchId;
     try {
       const data = await read(scope, positions, request.controller.signal);
       if (reading !== request) return;
       status.textContent = notice;
-      if (scope === 'context') renderContext(data);
-      else if (scope === 'search_history') renderHistory(data);
+      if (scope === 'search_history') renderHistory(data);
       else renderLiterature(scope, data);
     } catch (error) {
       if (reading === request) report(error);
@@ -118,6 +124,39 @@
   function identifiers(values) {
     return values.map(({namespace, value}) => `${namespace}: ${value}`).join(' · ');
   }
+  const bodyLabels = {available: 'PDF available', missing: 'PDF missing', not_acquired: 'PDF not acquired'};
+  function renderAvailability(group, item) {
+    const pdf = bodyLabels[item.body_status];
+    group.hidden = !pdf;
+    if (!pdf) return;
+    const indicators = [
+      ['PDF', item.body_status, pdf],
+      ['MD', item.processed_available ? 'available' : 'absent', item.processed_available ? 'Processed available' : 'No processed result'],
+      ['Note', item.note_available ? 'available' : 'absent', item.note_available ? 'Paper Note available' : 'Paper Note empty'],
+    ];
+    indicators.forEach(([label, state, description], index) => {
+      let marker = group.children[index];
+      if (!marker) {
+        marker = node('span');
+        marker.setAttribute('role', 'img');
+        group.append(marker);
+      }
+      if (marker.dataset.state === state) return;
+      marker.dataset.state = state;
+      marker.textContent = state === 'missing' ? label + '!' : label;
+      marker.setAttribute('aria-label', description);
+      marker.title = description;
+    });
+  }
+  function materialEvidence(item) {
+    function file(label, available, version) {
+      const state = available === true ? 'readable' : available === false ? 'missing' : 'uncheckable';
+      return `${label} ${state} (${version || 'version unknown'})`;
+    }
+    const facts = [file('Original', item.available, item.source_version)], processing = item.processing;
+    if (processing?.result_id) facts.push(file('Markdown', processing.result_available, processing.result_source_version));
+    return facts;
+  }
   function rowDetail(item) {
     const title = item.title || item.identity?.value || item.identities?.[0]?.value || 'Unavailable record';
     const identity = identifiers(item.identities ?? (item.identity ? [item.identity] : []));
@@ -128,7 +167,10 @@
       return record;
     }
     const detail = node('details', undefined, 'research-row');
-    detail.append(node('summary', title));
+    const summary = node('summary', title), availability = node('span', undefined, 'paper-evidence');
+    renderAvailability(availability, item);
+    summary.append(availability);
+    detail.append(summary);
     const source = [item.source_name, item.publication_date, identity].filter(Boolean).join(' · ');
     if (source) detail.append(node('div', source, 'research-secondary'));
     let loaded = false;
@@ -144,7 +186,10 @@
         const authors = paper.metadata?.authors?.map(author => author.name).join(', ');
         if (authors) detail.append(node('p', authors));
         detail.append(node('p', paper.metadata?.abstract || 'No saved abstract.'));
-        if (item.paper_id) detail.append(button('Open Paper', () => window.workspaceList?.openPaper(item.paper_id)));
+        const body = paper.materials?.items.find(item => item.kind === 'body');
+        if (body) detail.append(node('p', materialEvidence(body).join(' · '), 'research-secondary'));
+        const paperId = paper.summary?.paper_id;
+        if (paperId) detail.append(button('Open Paper', () => window.workspaceList?.openPaper(paperId)));
       } catch (error) {
         loaded = false;
         if (current === version && detail.isConnected) report(error);
@@ -241,30 +286,6 @@
     if (!data.items.length) content.append(node('p', 'No searches yet.'));
     if (offset || data.next_offset !== null) content.append(page(data));
   }
-  function renderContext({context}) {
-    const article = node('article', undefined, 'research-context');
-    function section(label) {
-      const element = node('section');
-      element.append(node('h2', label));
-      article.append(element);
-      return element;
-    }
-    section('Research Topic').append(node('p', context.topic || 'No saved topic.'));
-    const questions = section('Research Questions');
-    if (context.questions.length) {
-      const list = node('ol');
-      list.append(...context.questions.map(question => node('li', question)));
-      questions.append(list);
-    } else questions.append(node('p', 'No saved questions.'));
-    const concepts = section('Concepts & Vocabulary');
-    const vocabulary = node('dl', undefined, 'research-facts');
-    for (const concept of context.concepts) {
-      const ids = concept.database_identifiers.map(({database, term_id}) => `${database}: ${term_id}`);
-      vocabulary.append(node('dt', concept.name), node('dd', [...concept.terms, ...ids].join(' · ') || '—'));
-    }
-    concepts.append(context.concepts.length ? vocabulary : node('p', 'No saved concepts.'));
-    content.replaceChildren(article);
-  }
   async function mutate(action, payload) {
     if (pending || !target) return;
     const current = version;
@@ -295,6 +316,7 @@
     item.addEventListener('click', () => navigate(() => {view = item.dataset.researchView;}));
   }
   window.researchPanel = {
+    renderAvailability, materialEvidence,
     showPapers() {
       if (tab !== 'literature' || view !== 'reader') navigate(() => {tab = 'literature'; view = 'reader';});
     },
@@ -309,7 +331,7 @@
   window.addEventListener('workspace-navigation-state', () => {void refresh();});
   for (const domain of ['research-workspace', 'research-search', 'paper']) {
     window.businessState.onChange(domain, ({resources, resync}) => {
-      if (resync || domain === 'paper' || resources.includes(target?.workspace_id)) void refresh();
+      if (resync || domain === 'paper' && tab !== 'workspace_note' || resources.includes(target?.workspace_id)) void refresh();
     });
   }
 })();

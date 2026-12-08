@@ -29,6 +29,19 @@ assets keep their individual terms and notices. [Project license](../LICENSE) ·
 - Pydoll 3.0.0: the Python adapter uses public APIs; retain its MIT notice from
   Electron NOTICE. No additional Chromium is supplied by that integration.
 
+## Research Notes dependencies
+
+- The Python runtime uses pure Python `merge3` 1.0.0 for line-based three-way
+  merge candidates. The locked wheel includes its authors and GPL-2.0-or-later
+  license. Keep both notices and the matching source when redistributing it.
+  [Published wheel and source archive](https://pypi.org/project/merge3/1.0.0/#files).
+- The UI build bundles Markdown-it 15.0.3, `@mdit/plugin-katex` 1.2.1 and KaTeX
+  0.19.1 from the npm lock. It delivers the licenses of bundled npm packages
+  in `licenses/Research-Notes-NPM.txt`. The unmodified KaTeX fonts retain their
+  embedded copyrights and ship with their SIL OFL 1.1 text.
+  [UI sources](../frontend/ui/SOURCES.md) ·
+  [KaTeX font notice](../frontend/ui/licenses/KaTeX-Fonts-OFL.txt).
+
 ## AI4Research
 
 Each portable package includes the repository’s AGPL-3.0-only license for its own Skill instructions. Research Methodology also carries the source attributions and MIT notices inherited from the original methods. Keep them with the package when copying it. The standalone Theoretical Reasoning reference identifies its scientific sources and the independent derivations. [Method sources and notices](../ai4research/research-methodology/references/sources.md) · [Theory references](../ai4research/theoretical-reasoning/references/observable-restrictions.md)

@@ -1,15 +1,16 @@
 """Keep only explicit identity, location and version/date facts from native hits."""
 from datetime import datetime, timezone
 import re
-from urllib.parse import quote, urlparse, unquote
+from urllib.parse import quote
 
-from allfold.identifiers import normalize_external_id, normalize_openalex_source_id, valid_doi, supported_preprint_uri
+from allfold.identifiers import (normalize_external_id, normalize_openalex_source_id, pmlr_article_identity,
+    valid_doi, supported_preprint_uri)
 from allfold.models import (Author, CitationCount, EvidenceDateKind, ExternalIds,
     MetadataSource, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence)
 from allfold.providers.integrated import DiscoveryError
 from allfold.paper_dates import source_date
 from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource, reliable_serial_identifiers
-from allfold.pdf_facts import openalex_discovery_facts, stable_discovery_url
+from allfold.pdf_facts import openalex_discovery_facts, openalex_location_dois, stable_discovery_url
 
 
 
@@ -19,8 +20,7 @@ def _openalex_associations(raw, now):
     for location in raw.get('locations', []):
         if not isinstance(location, dict):
             continue
-        if doi := valid_doi(location.get('doi')):
-            related.add(doi)
+        related.update(openalex_location_dois(location))
         for field in ('landing_page_url', 'pdf_url'):
             url = location.get(field)
             if stable_discovery_url(url) is None:
@@ -28,22 +28,26 @@ def _openalex_associations(raw, now):
             venue = location.get('source') or {}
             locations.append(MetadataSource(provider='openalex', record_id=venue.get('id') or venue.get('display_name') or url,
                 retrieved_at=now, url=url, version=location.get('version')))
-            try:
-                parsed = urlparse(url)
-                port = parsed.port
-            except ValueError:
-                continue
-            host, path = (parsed.hostname or '').lower(), unquote(parsed.path)
-            if (host in {'doi.org', 'dx.doi.org'} and not parsed.username and not parsed.password
-                    and not parsed.query and not parsed.fragment and port in {None, 80 if parsed.scheme == 'http' else 443}
-                    and (doi := valid_doi(path.lstrip('/')))):
-                related.add(doi)
             if target := supported_preprint_uri(url):
                 platform, identifier = target
                 refs.add(ProviderRecordRef(provider=platform, record_id=identifier, kind='hosted_location'))
                 if platform in {'biorxiv', 'medrxiv'}:
                     related.add(identifier)
     return related, refs, locations
+
+
+def _published_pmlr_location(locations):
+    candidates = {}
+    for location in locations:
+        if not isinstance(location, dict) or location.get('version') != 'publishedVersion':
+            continue
+        venue = location.get('source') or {}
+        if venue.get('type') == 'conference' and (identifier := pmlr_article_identity(location.get('landing_page_url'))):
+            candidates[(identifier, normalize_openalex_source_id(venue.get('id')))] = location
+    if len(candidates) == 1:
+        (identifier, _), location = candidates.popitem()
+        return identifier, location
+    return None, None
 
 
 def _records(values):
@@ -87,8 +91,9 @@ def _openalex_refs(values, root):
         for value in values if (identifier := normalize_external_id('openalex', value)) and identifier != root))
 
 
-def normalize_openalex(raw, _source):
-    location = raw.get('primary_location') or {}
+def normalize_openalex(raw, _source, *, selected_location=None):
+    primary = raw.get('primary_location') or {}
+    location = selected_location if selected_location is not None else primary
     if location.get('raw_type') == 'journal-issue':
         return None
     record_id = str(raw.get('id') or '')
@@ -98,7 +103,20 @@ def normalize_openalex(raw, _source):
     now = datetime.now(timezone.utc)
     abstract = raw.get('abstract_inverted_index') or {}
     tokens = {i: word for word, positions in abstract.items() for i in positions}
-    doi = valid_doi(raw.get('doi'))
+    aggregate_doi = valid_doi(raw.get('doi'))
+    # A Source-scoped result can describe a secondary publication on the same Work.
+    secondary = selected_location is not None and location != primary
+    reported = openalex_location_dois(location)
+    doi = next(iter(reported)) if len(reported) == 1 else None
+    if secondary and doi == aggregate_doi and doi in openalex_location_dois(primary):
+        doi = None
+    if not secondary and not reported and not pmlr_article_identity(location.get('landing_page_url')):
+        doi = aggregate_doi
+    pmlr_locations = (location,) if selected_location is not None else (primary, *(raw.get('locations') or ()))
+    pmlr_id, pmlr_location = _published_pmlr_location(pmlr_locations)
+    if (pmlr_location is not None and (not doi or doi.startswith('10.48550/arxiv.'))
+            and raw.get('type') not in {'preprint', 'posted-content'}):
+        location = pmlr_location
     identifiers = {'openalex': record_id, 'doi': doi}
     related, hosted, locations = _openalex_associations(raw, now)
     refs = set()
@@ -141,6 +159,18 @@ def normalize_openalex(raw, _source):
         if isinstance(source_identity, SerialSource):
             source_identity = OpenAlexSource(source_id=source_id) if source_id else None
         issns = ()
+    if not preprint and doi and (doi.startswith('10.48550/arxiv.') or any(
+            ref.provider in {'biorxiv', 'medrxiv'} and ref.record_id == doi for ref in hosted)):
+        # A Work can point to a formal venue while carrying the preprint's DOI.
+        related.add(doi)
+        identifiers['doi'] = None
+    if not preprint and aggregate_doi and aggregate_doi != identifiers['doi']:
+        related.add(aggregate_doi)
+    if not preprint and identifiers['doi'] is None and pmlr_id:
+        hosted.add(ProviderRecordRef(provider='pmlr', record_id=pmlr_id, kind='hosted_location'))
+        if not any(item.url == pmlr_location['landing_page_url'] for item in locations):
+            locations.append(MetadataSource(provider='openalex', record_id=source_id or source_name or pmlr_id,
+                retrieved_at=now, url=pmlr_location['landing_page_url'], version='publishedVersion'))
     conference = source_name if not preprint and venue_type == 'conference' else None
     is_journal = not preprint and venue_type in {None, 'journal'} and bool(source_name)
     work_type = 'preprint' if preprint else 'conference' if conference else 'journal' if is_journal else None
@@ -170,7 +200,8 @@ def normalize_openalex(raw, _source):
         citation_counts=_citation_counts('openalex', raw.get('cited_by_count'), now),
         indexed_terms=indexed_terms, provider_topics=topics,
         locations=tuple(locations), abstract=' '.join(tokens[i] for i in sorted(tokens)) or None,
-        discovery_facts=(openalex_discovery_facts(raw, now),) if identifiers['doi'] == doi else (),
+        discovery_facts=(openalex_discovery_facts(raw, now),)
+            if not secondary and identifiers['doi'] == aggregate_doi else (),
         external_ids=ExternalIds(**identifiers),
         authors=tuple(Author(name=x['author']['display_name']) for x in raw.get('authorships', []) if x.get('author', {}).get('display_name')))
 

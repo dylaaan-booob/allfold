@@ -8,4 +8,12 @@
 
 例如旧笔记把“非负误差 $Z_n$ 依概率趋于零”接到“期望误差趋于零”。取 $Z_n=n$ 的概率为 $1/n$，其余情形为零；前一性质成立而 $E Z_n=1$。因此须撤回这一无条件推论，而已证的依概率收敛可以保留。若希望得到期望收敛，检查实际模型下是否另有一致可积性；例如所有 $Z_n$ 都被同一可积随机变量控制时便有这项条件。仅在核实后才能恢复依赖于期望收敛的结论。注明反例是本次推导、该条件是否已证，以及哪些后续步骤受影响。
 
-需要接续时保留原命题、修订版本、否定理由、证据位置及重开条件，标清用户已采纳的选择和待决定的建议。使用 Allfold 时，Context 只放可复用的问题和概念词汇。完整模型、论证与修订记录沿用项目自身的组织方式。若出现可跨问题迁移的方法操作，另依[专项方法维护](../method-maintenance.md)判断。一次局部问答在已有脉络中讲清关系就可结束；实际保存后才报告记录位置。
+需要接续时保留原命题、修订版本、否定理由、证据位置及重开条件，标清用户已采纳的选择和待决定的建议。完整模型、论证与修订记录沿用项目自身的组织方式。若出现可跨问题迁移的方法操作，另依[专项方法维护](../method-maintenance.md)判断。一次局部问答在已有脉络中讲清关系就可结束。
+
+## 读取与保存研究笔记
+
+Workspace Note 用于当前主题的问题、术语和研究综合。Paper Note 跟随 Paper UUID，在同一 Repository 的不同 Workspace 共用，适合记录该论文的结论、限制和证据版本。根据当前问题只读相关笔记，先从文献列表与摘要确定需要的 Paper。笔记中的判断按[实际版本和证据位置](evidence-acquisition-reading.md#识别作品和实际版本)回查原文。
+
+- **读取。** 用 `research_read` 的 `workspace_note` scope 传 `repository_id` 与 `workspace_id`，取完整 `note`。用 `paper_notes` scope 传 `repository_id` 与单个 `paper_id` 或非空 `paper_ids`，在 `items` 中按 ID 取 `note`。每份 Note 提供 `markdown`、`revision`、`base_token`。空 Markdown 且 revision 为 0 表示尚未保存，清空已保存正文后仍保留 revision。Paper 项的 `note: null` 表示对应 Paper 不存在。
+- **保存。** 受托修订时保留实际读到的 `note` 作为 Base，原样保留空格和换行。调用 `research_save_note`，在 `target` 传 `repository_id` 与相应的 `workspace_id` 或 `paper_id`。`update` 传 Base 的 `revision`、完整拟提交 `markdown` 及原样的 `base`。以 `outcome: saved` 和返回快照核实保存后再报告。需要引用已核实的 Paper 时，可用 `[论文题名](paper:<Paper UUID>)`。
+- **竞争写入。** `merge_required` 返回当前 `note` 及 `merge.markdown` 和 `merge.conflicted`。核对完整候选，解决冲突后用返回的当前快照作 Base 显式保存。`reload_required` 时从当前 Note 重新协调拟议改动。若提交期间又有新修订，继续按新结果协调，保留他人已保存的内容。

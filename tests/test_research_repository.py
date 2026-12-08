@@ -127,7 +127,7 @@ def test_new_alias_honors_existing_exclusion_in_its_workspace(tmp_path, deleted)
         assert repository.workspace_snapshot(second.id)[2] == (paper.id,)
 
 
-def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_metadata(tmp_path):
+def test_shared_download_survives_exclusion_and_removed_workspace_with_editable_metadata(tmp_path):
     from allfold.persistence.paper_models import OutputOwnership
 
     with PaperRepository.create(tmp_path) as repository:
@@ -147,7 +147,7 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
         saved = repository.complete_download(token, size_bytes=512, is_pdf=False, source_version="Version of Record")
         assert saved.material.available and saved.material.source_version == "Version of Record"
         with pytest.raises(StaleWriteError):
-            repository.fill_missing_abstract(saved.token, "Frozen")
+            repository.fill_missing_abstract(saved.token, "Different abstract")
         missing = repository.mark_body_missing(saved.token, saved.body)
         assert missing.material.material_id == saved.material.material_id
         assert missing.body_acquired and missing.body is None and not missing.material.available
@@ -157,11 +157,10 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
         assert missing.body_acquired and missing.metadata == saved.metadata
         assert missing.material == replace(saved.material, available=False)
         with pytest.raises(StaleWriteError):
-            repository.fill_missing_abstract(missing.token, "Still frozen")
+            repository.fill_missing_abstract(missing.token, "Another abstract")
         with pytest.raises(StaleWriteError):
             repository.mark_body_missing(saved.token, saved.body)
-        with pytest.raises(StaleWriteError):
-            repository.begin_completion(missing.id, task_id=uuid4(), operation='api')
+        assert repository.begin_completion(missing.id, task_id=uuid4(), operation='api').completion.active
         assert repository.workspace_snapshot(second.id)[2] == (paper.id,)
 
 
@@ -253,26 +252,6 @@ def test_europe_pmc_preprint_has_its_attested_source(platform):
     }, None)
     paper, = canonicalize_records([evidence]).papers
     assert PaperMetadata.from_canonical(paper).source_identity == PreprintPlatform(platform=platform)
-
-
-def test_context_is_scoped_and_survives_workspace_soft_deletion(tmp_path):
-    from allfold.persistence.paper_models import ResearchConcept, ResearchContext, VocabularyIdentifier
-
-    context = ResearchContext(topic="Study", questions=("Research question?",), concepts=(
-        ResearchConcept(name="Population", terms=("Cohort",),
-                        database_identifiers=(VocabularyIdentifier(database="MeSH", term_id="D123"),)),))
-    with PaperRepository.create(tmp_path) as repository:
-        first = repository.create_workspace("First")
-        second = repository.create_workspace("Second")
-        repository.set_research_context(first.id, context)
-        repository.remove_workspace(first.id)
-        with pytest.raises(InvalidPaperState):
-            repository.set_research_context(first.id, ResearchContext(topic="Unexpected"))
-    with PaperRepository.open(tmp_path) as repository:
-        assert repository.get_research_context(second.id) == ResearchContext()
-        assert repository.get_research_context(first.id) == context
-        repository.restore_workspace(first.id)
-        assert repository.get_research_context(first.id) == context
 
 
 @pytest.mark.parametrize('source_id, expected', [('S101', ('0006-341X', '1541-0420')), ('S102', ('0006-341X',))])

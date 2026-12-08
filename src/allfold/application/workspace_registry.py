@@ -191,6 +191,7 @@ class WorkspaceRegistry:
         # operation on that Paper, never by projection, a timer or a scan.
         self._ended_attempts = {}
         self._local_operations = {}
+        self._formal_body_waiters = {}
         self._settled_condition = threading.Condition(self._gate)
         repository_id, database_identity = expected_database or (None, None)
         with PaperRepository.open(self.workspace, expected_repository_id=repository_id, verify_schema=True,
@@ -389,6 +390,7 @@ class WorkspaceRegistry:
             for attempt in self._attempts.pop(paper_id, {}).values():
                 self._ended_attempts.pop(_reservation_key(attempt.token), None)
             self._faults.pop(paper_id, None)
+            self._formal_body_waiters.pop(paper_id, None)
             self.body_sources.discard(str(self.repository_id), str(paper_id))
 
     def settle_ended(self, paper_id):
@@ -487,10 +489,11 @@ class WorkspaceRegistry:
     def _require_reservation(self, handle, repository):
         if isinstance(handle, PaperAccessOperation):
             handle = handle.parent
-        paper = repository.get(handle.paper_id)
-        if not set(handle.body_request.direct) <= {(identity.namespace, identity.value) for identity in paper.identities}:
+        paper = repository.require_download(handle.download_token)
+        if handle.download_token.kind == 'body' and not set(handle.body_request.direct) <= {
+                (identity.namespace, identity.value) for identity in paper.target_identities}:
             raise StaleWriteError('Original Paper candidate identities changed')
-        return repository.require_download(handle.download_token)
+        return paper
 
     def _ensure_browser_owner(self, operation: PaperAccessOperation):
         with self._gate:
@@ -518,6 +521,26 @@ class WorkspaceRegistry:
         with self._gate:
             return paper_id in self._reservations or paper_id in self._local_operations
 
+    def defer_formal_body(self, paper, resume):
+        """Wait on the actual owners of Body and revoke only the displaced version."""
+        with self._gate:
+            if not self.body_busy(paper.id):
+                return False, None
+            self._formal_body_waiters[paper.id] = resume
+            owner = self._reservations.get(paper.id)
+            if (owner is not None and owner.download_token.primary != paper.primary_identity
+                    and not owner.cancel_event.is_set() and self._prepare_cancel_target(owner, 'version-changed')):
+                return True, owner
+            return True, None
+
+    def resume_formal_body(self, paper_id):
+        with self._gate:
+            if self._stopped or self.body_busy(paper_id):
+                return
+            resume = self._formal_body_waiters.pop(paper_id, None)
+        if resume is not None:
+            resume()
+
     def reuse_body_attempt(self, paper, prior_attempt):
         """Coalesce matching concurrent admission from the same captured Body state."""
         with self._gate:
@@ -528,6 +551,7 @@ class WorkspaceRegistry:
             if (original.operation == 'download' and original.mode == 'initial'
                     and paper.download is not None and paper.download.token == original
                     and prior_attempt == owner.body_request.prior_attempt
+                    and paper.primary_identity == original.primary
                     and paper.token.body_identity == original.write.body_identity):
                 return owner
             raise StaleWriteError('Captured Download attempt changed')
@@ -575,9 +599,10 @@ class WorkspaceRegistry:
                     if (paper.download.token.attempt if paper.download else 0) != body_request.prior_attempt:
                         raise StaleWriteError('Captured body attempt changed')
                     previous = paper.download
-                if paper.primary_identity != body_request.primary:
+                if is_body and paper.primary_identity != body_request.primary:
                     raise StaleWriteError('Captured primary Paper identity changed')
-                if not set(body_request.direct) <= {(identity.namespace, identity.value) for identity in paper.identities}:
+                if is_body and not set(body_request.direct) <= {
+                        (identity.namespace, identity.value) for identity in paper.target_identities}:
                     raise StaleWriteError('Captured Paper candidate identities changed')
                 if not is_body and body_request.expected_material_id is not None:
                     key = (paper_id, material_suffix(paper_id, body_request.expected_material_id))
@@ -593,7 +618,8 @@ class WorkspaceRegistry:
                 download_token = repository.begin_download(paper.token, lifecycle_id=self.lifecycle_id,
                     kind=body_request.kind, operation=body_request.operation, mode=body_request.mode,
                     expected_material_id=body_request.expected_material_id, display_name=body_request.filename,
-                    require_abstract=body_request.require_abstract)
+                    require_abstract=body_request.require_abstract, expected_primary=body_request.primary,
+                    automatic_formal=body_request.formal_only)
             reservation = PaperReservation(self, download_token,
                 body_request, authority, caller_deadline, task_id=download_token.task_id, inputs=inputs,
                 browser_started=browser)

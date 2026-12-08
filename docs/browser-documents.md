@@ -241,8 +241,8 @@ size/work failures and malformed JSON-LD remain local diagnostics.
 A valid empty DTO is `retrieved`. Fixed local diagnostics distinguish JSON-LD or
 abstract failure from empty success. An independent PDF-reader failure can leave
 valid Date/Abstract data and vice versa; Web Completion reports partial failure while retaining the qualified increment. Page changes and normal owned-page cleanup do not
-retroactively revoke a returned result. The shared Repository checks the exact
-Paper and Completion task, including the body acquisition freeze, at commit.
+retroactively revoke a returned result. At commit, the shared Repository checks
+the exact Paper, its publication version and the Completion task.
 
 ### Independent PDF clues and refresh
 

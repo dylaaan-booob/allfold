@@ -28,7 +28,7 @@ def handoff(service, paper, content):
     return slot.handoff_id
 
 
-def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
+def test_body_import_repair_preserves_the_saved_abstract_and_previous_association(tmp_path):
     host, workspace, paper, _, _ = application_host(tmp_path,
         metadata=PaperMetadata(title='Paper', abstract='Evidence before acquisition'))
     service = BodyDownloadService(host)
@@ -49,7 +49,7 @@ def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
         assert service.locate(paper.id, paper.repository_id, first.material_id).status == 'missing'
         with PaperRepository.open(workspace) as repository:
             current = repository.get(paper.id)
-            with pytest.raises(StaleWriteError, match='frozen'):
+            with pytest.raises(StaleWriteError, match='no longer missing'):
                 repository.fill_missing_abstract(current.token, 'Late abstract')
         bad = service.start_material(paper.id, paper.repository_id, kind='body', operation='import', mode='repair',
             expected_material_id=first.material_id, expected_original_task_id=first.original_task_id, handoff_id=handoff(service, paper, b'false PDF'))
@@ -87,8 +87,8 @@ def test_material_reads_refuse_a_substituted_regular_file(tmp_path, kind, extens
         path.rename(displaced)
         path.write_bytes(b'Unrelated file at the managed location')
 
-        with pytest.raises(UnsafePaperDatabase, match='file changed'):
-            service.locate(paper.id, paper.repository_id, material.material_id)
+        refused = service.locate(paper.id, paper.repository_id, material.material_id)
+        assert refused.status == 'uncheckable' and refused.path is None
         assert read_material_acquisition(service, paper).availability == (None,)
         if kind == 'body':
             with PaperRepository.open(workspace) as repository:

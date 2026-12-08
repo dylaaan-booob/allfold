@@ -41,6 +41,90 @@
 .research-facts {margin: 10px 0;display: grid;grid-template-columns: max-content 1fr;gap: 5px 12px}
 .research-facts dt,.research-secondary {color: var(--text-muted);font-size: var(--text-small)}
 .research-facts dd {margin: 0;white-space: pre-wrap}
-.research-context {display: grid;gap: 12px;max-width: var(--reader-max-width)}
-.research-context :is(p,li) {white-space: pre-wrap}
 #research-navigation[hidden],#research-view[hidden],#research-literature-tabs[hidden] {display: none}
+.paper-evidence {
+  display: inline-flex;
+  gap: .38rem;
+  white-space: nowrap;
+  font: 600 var(--text-caption)/1.3 var(--font-mono);
+}
+.paper-evidence[hidden] {display: none}
+.paper-evidence [data-state="absent"],.paper-evidence [data-state="not_acquired"] {
+  opacity: .7;
+  text-decoration: line-through;
+}
+.research-row summary .paper-evidence {margin-inline-start: .7rem}
+#list-index .list-manager-row:has(.paper-evidence:not([hidden])) {
+  min-height: 2.65rem;
+  height: auto;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-content: center;
+  row-gap: .15rem;
+  line-height: 1.3;
+}
+#list-index .paper-evidence {grid-column: 2;justify-self: start}
+
+#list-reader {flex-direction: column}
+.paper-reader-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 var(--reader-gutter) 8px;
+}
+#paper-note-open {white-space: nowrap}
+.research-note {
+  max-width: var(--reader-max-width, 48rem);
+  margin-inline: auto;
+}
+.note-actions {display: flex;flex-wrap: wrap;gap: 6px;margin-block: 8px 12px}
+.note-actions .s-button,#paper-note-open,#paper-note-dialog header .s-button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: var(--rule-thin) solid var(--line-faint);
+}
+:is(#workspace-note,#paper-note-dialog) .note-actions [data-note-save] {background: var(--fg);color: var(--bg)}
+.note-actions [data-note-save]:hover:not(:disabled) {color: var(--bg)}
+.note-status {color: var(--text-muted);font: var(--text-small)/1.5 var(--font-ui)}
+.note-reading {
+  font: var(--text-body)/1.7 var(--font-reading);
+  overflow-wrap: anywhere;
+}
+.note-reading > :first-child {margin-block-start: 0}
+.note-reading :is(h1,h2,h3) {line-height: 1.3}
+.note-reading :is(a[href],a[role="link"]) {color: inherit;text-decoration: underline;text-underline-offset: 3px;cursor: pointer}
+.note-reading a:hover {color: var(--accent)}
+.note-reading a:focus-visible,.note-source:focus-visible {outline: var(--rule-thin) solid var(--accent)}
+.note-reading :is(blockquote,pre) {margin-inline: 0;padding: 8px 12px;border-inline-start: 2px solid var(--line-faint)}
+.note-reading :is(pre,.katex-block) {overflow: auto;scrollbar-width: thin}
+.note-reading table {border-collapse: collapse}
+.note-reading :is(th,td) {padding: 4px 8px;border: var(--rule-thin) solid var(--line-faint)}
+.note-source {
+  width: 100%;
+  min-height: 16rem;
+  resize: vertical;
+  background: var(--bg);
+  color: var(--fg);
+  border: var(--rule-thin) solid var(--line-faint);
+  padding: 12px;
+  font: var(--text-body)/1.65 var(--font-mono);
+}
+.note-current {margin-block: 12px}
+.note-current pre {white-space: pre-wrap;overflow-wrap: anywhere}
+#paper-note-dialog {
+  width: min(52rem, calc(100vw - 48px));
+  max-block-size: calc(100dvh - 80px);
+  border: var(--rule-thin) solid var(--fg);
+  background: var(--bg);
+  color: var(--fg);
+  padding: 20px 24px;
+  scrollbar-width: thin;
+}
+#paper-note-dialog::backdrop {background: rgb(0 0 0 / .28)}
+#paper-note-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: var(--rule-thin) solid var(--line-faint);
+}
+#paper-note-dialog h2 {margin: 0;font: 600 1.125rem/1.35 var(--font-reading)}

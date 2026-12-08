@@ -87,7 +87,7 @@ PDF Source Discovery 不运行 Zotero Translator、Zotero Translate 或 Zotero U
 
 发现过程可利用 DOI、Platform、内容类型、已有文章 URL、已有内部 ID、后台预采集结果，以及下载时按需取得的文章 Document。发现器本身不要求为了统一输入结构额外加载 HTML；此前 Run 的网页采集仍按整体工作流执行。
 
-默认对象是论文正文 PDF。期刊与会议论文规则按内容类型分别匹配；图书、章节和补充材料不自动扩展为默认抓取范围。已有 URL 的 JMLR/PMLR 规则可以保留，不额外建立无 DOI 文献检索流程。
+默认对象是论文正文 PDF。期刊与会议论文规则按内容类型分别匹配。Research Exact Lookup 可先核实无 DOI 的 PMLR 正式记录，再把出版方确认的入口交给正文发现流程。
 
 #### F1.3 明确的非目标
 
@@ -313,7 +313,7 @@ stable ID 可以包含 DOI 样式字符串和斜杠，不限定全数字。JSTOR
 | [R033](#r033) Healio | `journals.healio.com` 上匹配的已有链接 | `/doi/epdf/` 转 `/doi/pdf/` |
 | [R034](#r034) Chicago Journals | `journals.uchicago.edu` 上匹配的已有链接 | `/doi/full/` 转 `/doi/pdf/` |
 | [R035](#r035) JMLR | volume + 文章 key，来自已有文章 URL | `/papers/v{volume}/{key}.html` 转 `/papers/volume{volume}/{key}/{key}.pdf` |
-| [R036](#r036) PMLR | volume + 文章 key，来自已有文章 URL | `/v{volume}/{key}.html` 转 `/v{volume}/{key}/{key}.pdf` |
+| [R036](#r036) PMLR | volume + 文章 key | 已核实的正式记录使用出版方 `citation_pdf_url`。旧文章 URL 仍可按原路径规则提供候选。 |
 
 这些规则保留 P2 的输入资格。特别是 Parseland 的转换代码来自已发现的 HTML 候选，不能据其表达式将所有同族 Host 升格为无条件 DOI 模板。
 
@@ -939,11 +939,12 @@ Atypon 共享有条件的路径选择；Silverchair 共享 PDF DOM 读取并保�
 
 #### R036 · PMLR
 
-**中间页或响应：** 不需要额外页面来计算URL；源项目仍读取HTML补元数据。
+已核实的 PMLR 记录以具体卷和文章 key 为正文目标。P2 使用出版页
+声明的 `citation_pdf_url`，包括同一卷的官方 `mlresearch` GitHub
+存储。最终响应仍需通过 PDF 内容和传输校验。第 300 卷的 Hirose
+论文使用该入口。[PMLR 论文](https://proceedings.mlr.press/v300/hirose26a.html)
 
-**源实现范围：** URL结构规则，不是DOI-only；与统计/ML论文相关。
-
-**研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：PMLRSource.parse。**来源：** [S043](#s043)。
+旧文章 URL 路径规则沿用 [S043](#s043) 的来源。
 
 ### A.4 HTML Meta / DOM
 

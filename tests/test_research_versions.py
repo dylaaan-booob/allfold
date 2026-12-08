@@ -26,7 +26,7 @@ def _details(research, workspace, paper_id):
 
 
 @pytest.mark.parametrize('formal_first', [True, False])
-def test_saved_openalex_hosted_location_resolves_peer_and_first_public_in_either_save_order(tmp_path, formal_first):
+def test_saved_openalex_hosted_location_remains_discovery_evidence_in_either_save_order(tmp_path, formal_first):
     requests = []
 
     def respond(request):
@@ -53,8 +53,7 @@ def test_saved_openalex_hosted_location_resolves_peer_and_first_public_in_either
         if formal_first:
             formal = save_formal()
             unresolved = _details(research, formal_workspace, formal.id)['metadata']
-            assert unresolved['version_relations'] == [
-                {'relation': 'preprint', 'namespace': 'arxiv', 'identifier': _ARXIV, 'paper_id': None}]
+            assert unresolved['version_relations'] == []
             assert unresolved['first_public_at'] == '2026-04'
             preprint_id = save_preprint()
         else:
@@ -64,15 +63,12 @@ def test_saved_openalex_hosted_location_resolves_peer_and_first_public_in_either
 
         published = _details(research, formal_workspace, formal.id)
         preprint = _details(research, preprint_workspace, preprint_id)
-        assert published['metadata']['version_relations'] == [
-            {'relation': 'preprint', 'namespace': 'arxiv', 'identifier': _ARXIV, 'paper_id': str(preprint_id)}]
-        assert preprint['metadata']['version_relations'] == [
-            {'relation': 'published', 'namespace': 'doi', 'identifier': _FORMAL, 'paper_id': str(formal.id)}]
-        assert {item['metadata']['first_public_at'] for item in (published, preprint)} == {'2025-09-18'}
+        assert published['metadata']['version_relations'] == preprint['metadata']['version_relations'] == []
+        assert published['metadata']['associations'][0]['kind'] == 'hosted_location'
+        assert [item['metadata']['first_public_at'] for item in (published, preprint)] == ['2026-04', '2025-09-18']
         assert [item['metadata']['publication_date'] for item in (published, preprint)] == ['2026-04', '2025-09-18']
         assert formal.id != preprint_id
-        assert {(item.namespace, item.value) for item in published['identities']} == {
-            ('doi', _FORMAL), ('openalex', 'W4417081453')}
+        assert {(item.namespace, item.value) for item in published['identities']} == {('doi', _FORMAL)}
         assert {(item.namespace, item.value) for item in preprint['identities']} == {('arxiv', _ARXIV)}
         assert published['workspaces'][0].id == formal_workspace.workspace_id
         assert preprint['workspaces'][0].id == preprint_workspace.workspace_id
@@ -117,7 +113,7 @@ def test_saved_first_version_requires_an_explicit_europe_pmc_peer(tmp_path, kind
 
 
 @pytest.mark.parametrize('run_exact', [False, True])
-def test_frozen_formal_accepts_hosted_location_through_normal_search_and_keeps_original(tmp_path, run_exact):
+def test_search_updates_an_acquired_formal_record_and_keeps_its_original(tmp_path, run_exact):
     import pymupdf
 
     seen = []
@@ -156,13 +152,18 @@ def test_frozen_formal_accepts_hosted_location_through_normal_search_and_keeps_o
         history = search_ended(research, workspace, query)
         assert (history['identified_count'], history['new_count']) == (1, 0)
         detail = _details(research, workspace, formal.id)
-        assert detail['metadata']['version_relations'] == [
-            {'relation': 'preprint', 'namespace': 'arxiv', 'identifier': _ARXIV, 'paper_id': None}]
+        assert detail['metadata']['version_relations'] == []
+        assert any(item['kind'] == 'hosted_location' for item in detail['metadata']['associations'])
         assert detail['metadata']['first_public_at'] == '2026-04'
         after = saved_paper(research, formal)
-        assert after.metadata.model_dump(exclude={'associations', 'first_public_at'}) == frozen.metadata.model_dump(
-            exclude={'associations', 'first_public_at'})
-        assert {(item.namespace, item.value) for item in after.identities} == {('doi', _FORMAL), ('openalex', work_id)}
+        assert after.metadata.title == frozen.metadata.title
+        assert after.metadata.abstract == frozen.metadata.abstract
+        assert after.metadata.authors == frozen.metadata.authors
+        assert after.metadata.journal == frozen.metadata.journal
+        assert after.metadata.ordinary_dates == ('2026-04', '2026-06-07')
+        assert after.metadata.citation_counts[0].count == 559
+        assert {(item.namespace, item.value) for item in after.identities} == {('doi', _FORMAL)}
+        assert after.metadata.openalex_works == (work_id,)
         assert after.material.material_id == frozen.material.material_id
         assert after.material.original_task_id == frozen.material.original_task_id
         assert after.body == frozen.body
@@ -258,7 +259,7 @@ def test_exact_native_publication_link_resolves_the_saved_formal_paper(tmp_path,
     assert len(here) == 1
 
 
-def test_frozen_preprint_can_add_first_version_after_a_nonfirst_version(tmp_path):
+def test_preprint_with_an_original_keeps_later_revisions_and_qualified_first_public(tmp_path):
     import pymupdf
 
     doi = '10.1101/123456'
@@ -289,14 +290,14 @@ def test_frozen_preprint_can_add_first_version_after_a_nonfirst_version(tmp_path
         detail = _details(research, workspace, preprint.id)['metadata']
         assert detail['first_public_at'] == '2026-04'
         after_v2 = saved_paper(research, preprint).metadata
-        assert set(after_v2.preprint_evidence) == set(saved_facts)
-        assert after_v2.preprints == (saved_result,)
+        assert {item.version for item in after_v2.preprint_evidence} == {'2', '3'}
+        assert saved_result in after_v2.preprints
 
         rows.append(rows[0] | {'version': '1', 'date': '2025-02', 'title': 'Conflicting first version'})
         search_ended(research, workspace, query)
         for paper in (preprint, formal):
             assert _details(research, workspace, paper.id)['metadata']['first_public_at'] == '2026-04'
-        assert set(saved_paper(research, preprint).metadata.preprint_evidence) == set(saved_facts)
+        assert {item.version for item in saved_paper(research, preprint).metadata.preprint_evidence} == {'1', '2', '3'}
 
         rows[-1] = rows[-1] | {'date': '2024-09', 'title': 'Earlier version'}
         search_ended(research, workspace, query)
@@ -304,9 +305,10 @@ def test_frozen_preprint_can_add_first_version_after_a_nonfirst_version(tmp_path
             assert _details(research, workspace, paper.id)['metadata']['first_public_at'] == '2024-09'
         after = saved_paper(research, preprint)
         assert after.metadata.first_public_at == '2024-09'
-        assert {item.version for item in after.metadata.preprint_evidence} == {'1', '3'}
-        assert set(saved_facts).issubset(after.metadata.preprint_evidence)
-        assert {item.version for item in after.metadata.preprints} == {'1', '3'}
+        assert {item.version for item in after.metadata.preprint_evidence} == {'1', '2', '3'}
+        assert any(item.version == '3' and item.year == 2025 and item.month == 2
+                   for item in after.metadata.preprint_evidence)
+        assert {item.version for item in after.metadata.preprints} == {'1', '2', '3'}
         assert after.metadata.publication_date == '2025-01-12' and after.metadata.abstract == 'Original abstract'
         assert after.body == frozen.body
 
@@ -330,7 +332,7 @@ def test_native_chronology_retracts_a_saved_first_public_and_preserves_other_fam
         workspace = target(research, 'Chronology')
         formal = admit(research, workspace, ExternalIds(doi=_FORMAL, openalex='W12'), publication_type='journal',
             publication_date='2026-04', associations=(ProviderRecordRef(provider='arxiv', record_id=_ARXIV,
-                                                                        kind='hosted_location'),))
+                                                                        relation='preprint', kind='version_relation'),))
         preprint = admit(research, workspace, ExternalIds(doi=doi), publication_type='preprint')
         admit(research, workspace, ExternalIds(arxiv=_ARXIV), publication_type='preprint', preprint_evidence=(
             EvidenceDate(kind='preprint', provider='arxiv', record_id=_ARXIV, year=2024, month=9, first_version=True,
@@ -365,7 +367,7 @@ def test_delete_does_not_retain_a_related_preprint_and_leaves_the_observed_ident
         removed = target(research, 'Discard the preprint', primary.repository_id)
         formal = admit(research, primary, ExternalIds(doi=_FORMAL, openalex='W4417081453'),
             publication_type='journal', publication_date='2026-04',
-            associations=(ProviderRecordRef(provider='arxiv', record_id=_ARXIV, kind='hosted_location'),))
+            associations=(ProviderRecordRef(provider='arxiv', record_id=_ARXIV, relation='preprint', kind='version_relation'),))
         preprint = admit(research, removed, ExternalIds(arxiv=_ARXIV), publication_type='preprint', preprint_evidence=(
             EvidenceDate(kind='preprint', provider='arxiv', record_id=_ARXIV, year=2025, month=9, day=18,
                          first_version=True, version='v1', publication_type='preprint'),))

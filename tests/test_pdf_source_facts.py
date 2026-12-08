@@ -128,9 +128,8 @@ def test_sqlite_fact_merge_keeps_normalized_candidates_beyond_64_kib(tmp_path, p
         assert len(facts.model_dump_json().encode()) > 65536
 
 
-def test_independent_connections_preserve_fields_and_reject_late_facts_after_body_acquisition(tmp_path):
+def test_independent_connections_preserve_fields_and_accept_facts_after_body_acquisition(tmp_path):
     from allfold.pdf_facts import PdfCandidateFact, PdfDiscoveryFacts
-    from allfold.persistence.paper_repository import StaleWriteError
 
     facts = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete', observed_at=NOW,
         target_doi='10.5555/formal', landing_url='https://publisher.example/article',
@@ -152,13 +151,14 @@ def test_independent_connections_preserve_fields_and_reject_late_facts_after_bod
             independent.exclude(topic.id, direct_ids=identity)
             acquired = seed_body(independent, saved.token, 'Documents/existing.pdf')
             missing = independent.mark_body_missing(acquired.token, acquired.body)
-        with pytest.raises(StaleWriteError):
-            merge_test_completion(owner, original, ordinary_dates=('2026-01-03',))
-        assert owner.get(original.id) == missing
+        settled = merge_test_completion(owner, original, ordinary_dates=('2026-01-03',))
+        assert settled.metadata.ordinary_dates == ('2026-01-02', '2026-01-03')
+        assert settled.metadata.abstract == 'Human abstract'
+        assert settled.material == missing.material
         assert missing.body_acquired and missing.material.material_id == acquired.material.material_id
         assert missing.metadata.discovery_facts == (facts,)
     with PaperRepository.open(tmp_path) as reopened:
-        assert reopened.get(original.id) == missing
+        assert reopened.get(original.id) == settled
 
 
 def test_source_facts_cancellation_refuses_a_late_result_and_explicit_retry_keeps_good_facts(tmp_path):

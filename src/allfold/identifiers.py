@@ -53,7 +53,28 @@ def valid_doi(value: str | None) -> str | None:
 
 
 
-RELIABLE_NAMESPACES = frozenset({"doi", "openalex", "arxiv", "europe_pmc", "pmid", "pmcid", "wos", "biorxiv", "medrxiv"})
+RELIABLE_NAMESPACES = frozenset({"doi", "openalex", "arxiv", "europe_pmc", "pmid", "pmcid", "wos", "biorxiv", "medrxiv", "pmlr"})
+PMLR_ORIGIN = 'https://proceedings.mlr.press'
+
+
+def pmlr_article_identity(value: Any) -> str | None:
+    """Read a PMLR volume and article key from an exact publisher landing URL."""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r'https?://proceedings\.mlr\.press/(v[1-9][0-9]*)/([A-Za-z0-9][A-Za-z0-9_-]*)\.html', value)
+    return f'pmlr-{match[1]}-{match[2]}' if match else None
+
+
+def pmlr_article_path(identifier: str) -> str:
+    _, volume, key = identifier.split('-', 2)
+    return f'/{volume}/{key}.html'
+
+
+def pmlr_body_url(identifier: str, url: str | None) -> bool:
+    """Recognize the publication's PDF on PMLR or its official volume repository."""
+    _, volume, key = identifier.split('-', 2)
+    return url in {f'{PMLR_ORIGIN}/{volume}/{key}/{key}.pdf',
+                   f'https://raw.githubusercontent.com/mlresearch/{volume}/main/assets/{key}/{key}.pdf'}
 
 
 def normalize_external_id(namespace: str, value: Any) -> str | None:
@@ -75,6 +96,10 @@ def normalize_external_id(namespace: str, value: Any) -> str | None:
         value = re.sub(r"^https?://arxiv\.org/abs/", "", value)
         value = re.sub(r"v[0-9]+$", "", value)
         return value if re.fullmatch(r"(?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[A-Z]{2})?/[0-9]{7})", value) else None
+    if namespace == "pmlr":
+        if re.fullmatch(r'pmlr-v[1-9][0-9]*-[A-Za-z0-9][A-Za-z0-9_-]*', value):
+            return value
+        return pmlr_article_identity(value)
     if namespace == "europe_pmc":
         source, separator, identifier = value.partition(":")
         return (f"{source.upper()}:{identifier}" if separator and re.fullmatch(r"[A-Za-z0-9]+", source)
