@@ -37,7 +37,7 @@ def work(number):
 
 @contextmanager
 def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport,
-                    config=None, native=None):
+                    config=None, native=None, supplement_transport=None):
     if config is None:
         config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     with socket.socket() as listener:
@@ -54,7 +54,10 @@ def research_server(tmp_path, handler, *, provider="openalex", followed=True, tr
 
         app.state.workspace_tasks.factory.client_factory = factory
         if native is not None:
-            app.state.body_downloads.http_options = {'transport': transport_factory(handler)}
+            app.state.body_downloads.http_options = {
+                'transport': transport_factory(handler), 'resolver': lambda *_: ('93.184.216.34',)}
+        if supplement_transport is not None:
+            app.state.body_downloads.supplement_transport = supplement_transport
         server = uvicorn.Server(uvicorn.Config(app, port=0, log_level='warning', access_log=False, proxy_headers=False))
         thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]})
         thread.start()

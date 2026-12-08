@@ -2,8 +2,8 @@
 
 Successful acquisition records the file type from the original's PDF signature.
 Bodies and PDF Supplements enter the same Repository queue. The acquisition
-transaction records pending first processing and freezes Body metadata when
-applicable. A non-PDF Supplement remains available as an original.
+transaction records pending first processing for the newly associated PDF.
+A non-PDF Supplement remains available as an original.
 
 Each material uses its Paper UUID and stable suffix. Its managed files live under
 `Documents/<Paper UUID>/<suffix>/`. The original file and each published output
@@ -33,9 +33,12 @@ also exits if it loses contact with its parent.
 Explicit processing uses the task ID observed in a Paper Read. It preserves the
 current result while work runs and after a failure or cancellation. A successful
 new result is published as one group and supersedes the previous group. If an
-original is missing, its applicable derived files can still be located. A
-successful repair or replacement clears the previous result and fences its old
-task. A PDF replacement starts its own first processing. Markdown and diagnostic
+original is missing, its applicable derived files can still be located. The
+processed result applies to its associated original. While formal acquisition
+is pending or ends in failure or cancellation, the previous association and its
+processed result remain current. A successful repair or replacement clears
+the previous result and fences its old processing task. A PDF replacement
+starts its own first processing. Markdown and diagnostic
 warnings describe the converter's output. Use the source PDF to verify a relevant
 detail or check an omitted region. If the Markdown contains Unicode replacement
 characters (U+FFFD), one warning lists the affected PDF pages. If the list exceeds

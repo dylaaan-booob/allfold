@@ -1,7 +1,7 @@
 'use strict';
 const {app,BrowserWindow}=require('electron');
-const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),vm=require('node:vm');
-const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),https=require('node:https'),vm=require('node:vm');
+const assert=require('node:assert/strict'),{randomUUID,X509Certificate}=require('node:crypto');
 const {spawn}=require('node:child_process'),{createInterface}=require('node:readline');
 const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
 const {executeBodyNative}=require('../src/workflows/body-native.cjs');
@@ -32,12 +32,12 @@ for(const method of ['check','absent','capture']) {
   };
 }
 app.setPath('userData',profile);app.setPath('sessionData',profile);
-app.commandLine.appendSwitch('host-resolver-rules','MAP *.microbiologyresearch.org 127.0.0.1, MAP www.sciencedirect.com 127.0.0.1, MAP assets.ovid.com 127.0.0.1, MAP repository.example.org 127.0.0.1, MAP journals.lww.com 127.0.0.1');
 app.commandLine.appendSwitch('no-proxy-server');app.on('window-all-closed',()=>{});
 const identity=file=>{const info=fs.lstatSync(file);return [info.dev,info.ino];};
-app.whenReady().then(async()=>{
+(async()=>{
   assert.equal(process.versions.electron,'45.0.0');
   const requests=[],payload=Buffer.alloc(256*1024,71),cases=[],childBarriers=new Map(),bodyResponses=new Map(),activeBodies=new Set(),scienceCases=new Map();let origin;payload.write('%PDF-');
+  const doiEntries=new Map(),doiByCase=new Map();
   const scienceCase=raw=>{const url=new URL(raw,origin);return url.searchParams.get('case') || scienceCases.get(url.pathname.match(/\/pii\/([^/]+)/)?.[1]);};
   const institutionKinds=new Map([['11111111-111111111-11111','institution-complete'],
     ['22222222-222222222-22222','institution-revoked'],['33333333-333333333-33333','institution-on-demand']]);
@@ -68,7 +68,8 @@ app.whenReady().then(async()=>{
       res.writeHead(200,{'content-type':'text/html'});
       const getForm=['get-form','get-changed','get-replaced','ambiguous-get'].includes(kind);
       const formAction=kind.startsWith('microbiology-redirect')?'/deliver/fulltext/micro/170/9/fixture.pdf':'/once';
-      res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Original response</title>${kind==='inline'?'<meta name="citation_doi" content="10.5555/strasse">':''}</head><body><article><h1>Original response</h1>
+      const doi=kind==='inline'?'10.5555/strasse':doiByCase.get(kind);
+      res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Original response</title>${doi?`<meta name="citation_doi" content="${doi}">`:''}</head><body><article><h1>Original response</h1>
         ${['existing-iframe','existing-target-changed'].includes(kind)?'<iframe name="body" src="/frame"></iframe>':''}
         ${background?`<iframe id="background" name="background" src="/frame"></iframe><script>fetch('/child-ready?case=${kind}').then(()=>{${kind==='iframe-replaced'?`document.querySelector('iframe[name="new-body"]').remove();const replacement=document.createElement('iframe');replacement.name='new-body';replacement.src='/source-replaced?case=${kind}';document.body.appendChild(replacement)`:
           kind==='popup-source-replaced'?`location.assign('/source-replaced?case=${kind}')`:`document.getElementById('background').src='/unrelated?case=${kind}'`}})</script>`:''}
@@ -167,7 +168,7 @@ app.whenReady().then(async()=>{
         res.writeHead(200,{'content-type':!!req.headers.referer?.includes('/science/article/pii/')?'application/pdf':'text/html'});
         res.end(!!req.headers.referer?.includes('/science/article/pii/')?payload:Buffer.from('<title>Craft GET refused</title>'));return;
       }
-      res.writeHead(200,{'content-type':'text/html'});res.end(`<html><head><meta name="citation_doi" content="10.5555/science"><meta name="citation_pdf_url" content="${url.pathname}/pdfft${url.search}"></head><body><article><h1>ScienceDirect original</h1><div class="PdfEmbed"><a class="link-button" href="${url.pathname}/pdfft${url.search}">Download PDF</a></div></article></body></html>`);return;
+      res.writeHead(200,{'content-type':'text/html'});res.end(`<html><head><meta name="citation_doi" content="${doiByCase.get(kind)||'10.5555/science'}"><meta name="citation_pdf_url" content="${url.pathname}/pdfft${url.search}"></head><body><article><h1>ScienceDirect original</h1><div class="PdfEmbed"><a class="link-button" href="${url.pathname}/pdfft${url.search}">Download PDF</a></div></article></body></html>`);return;
     }
     if(url.pathname==='/reader-body.pdf') {
       assert.equal(url.searchParams.get('Signature'),'Reader/Current');
@@ -180,8 +181,37 @@ app.whenReady().then(async()=>{
     res.writeHead(404);res.end();
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin=`http://www.microbiologyresearch.org:${server.address().port}`;
+  const cert=fs.readFileSync(path.join(root,'tests/fixtures/http/localhost-cert.pem'));
+  const fingerprint=new X509Certificate(cert).fingerprint256;
+  const secureServer=https.createServer({cert,key:fs.readFileSync(path.join(root,'tests/fixtures/http/localhost-key.pem'))},
+    (request,response)=>{
+      const url=new URL(request.url,'https://'+request.headers.host);
+      if(url.hostname==='doi.org') {
+        const article=doiEntries.get(decodeURIComponent(url.pathname.slice(1)));
+        response.writeHead(article?302:404,article?{location:article}:{});
+        response.end();return;
+      }
+      if(url.hostname==='oce.ovid.com') {
+        const kind=institutionKinds.get(url.pathname.split('/')[2]);
+        const pdf=origin.replace('www.microbiologyresearch.org','assets.ovid.com')+'/institution.pdf?case='+kind+'&Signature=fixture';
+        response.writeHead(200,{'content-type':'text/html'});
+        response.end(kind?'<title>Institutional reader</title><iframe src="/pdfviewer/web/viewer.html?file='+encodeURIComponent(pdf)+'"></iframe>':'<article>Prepared institution</article>');
+        return;
+      }
+      response.writeHead(404);response.end();
+    });
+  await new Promise(resolve=>secureServer.listen(0,'127.0.0.1',resolve));
+  app.commandLine.appendSwitch('host-resolver-rules',[
+    'MAP *.microbiologyresearch.org 127.0.0.1','MAP www.sciencedirect.com 127.0.0.1','MAP assets.ovid.com 127.0.0.1',
+    'MAP repository.example.org 127.0.0.1','MAP journals.lww.com 127.0.0.1',
+    ...['doi.org','oce.ovid.com'].map(host=>'MAP '+host+' 127.0.0.1:'+secureServer.address().port),
+  ].join(', '));
+  await app.whenReady();
   const window=new BrowserWindow({show:false,webPreferences:{sandbox:true}}),browser=new BrowserRuntime({hostWindow:window,pageLimits:{global_limit:4,service_limit:3}});
   browser.bodyTargetResolver=async()=>[{address:'93.184.216.34'}];await browser.ready;
+  browser.partition.setCertificateVerifyProc((request,callback)=>callback(
+    ['doi.org','oce.ovid.com'].includes(request.hostname)
+    && new X509Certificate(request.certificate.data).fingerprint256===fingerprint?0:-3));
   const messages=new Map(),progresses=new Map(),nativeCases=new Map(),boundTransfers=new Map(),events=[],sentResults=new Set(),prematureLogs=[];let python;
   const noItemKinds=['sciencedirect-html-no-item','sciencedirect-xhtml-no-item'],noItemEvidence=new Map(noItemKinds.map(kind=>[kind,{items:0,requests:new Map()}]));
   const routeDownload=browser.sessionEvents.routeDownload;
@@ -353,19 +383,6 @@ app.whenReady().then(async()=>{
       browser.reportPage=reportPage;
     }
     if(caseNames.includes('public')) {
-      browser.bodyTargetResolver=async()=>[{address:'93.184.216.34'}];
-      // Fixed institution/Reader HTML is local; selected PDF transfers still use
-      // the real Session HTTP stream, writer, cancellation and Main cleanup.
-      browser.partition.protocol.handle('https',request=>{
-        const url=new URL(request.url);
-        if(url.hostname==='oce.ovid.com') {
-          const an=url.pathname.split('/')[2],kind=institutionKinds.get(an);
-          const pdf=origin.replace('www.microbiologyresearch.org','assets.ovid.com')+'/institution.pdf?case='+kind+'&Signature=fixture';
-          return new Response(kind?'<title>Institutional reader</title><iframe src="/pdfviewer/web/viewer.html?file='+encodeURIComponent(pdf)+'"></iframe>':'<article>Prepared institution</article>',
-            {headers:{'content-type':'text/html'}});
-        }
-        return new Response('',{status:404});
-      });
       python=spawn(path.join(root,'.venv/bin/python'),['-u',path.join(root,'tests/electron_body_native_fixture.py'),profile,origin],
         {cwd:root,env:{...process.env,PYTHONPATH:path.join(root,'src')+':'+path.join(root,'tests')},stdio:['pipe','pipe','pipe']});
       let stderr='',dispatchError,complete=false;const publicCases=[];
@@ -374,6 +391,10 @@ app.whenReady().then(async()=>{
         try {
           const message=JSON.parse(line);
           if(message.type==='fixture_science_case')scienceCases.set(message.pii,message.case);
+          else if(message.type==='fixture_doi') {
+            doiEntries.set(message.doi,message.article);
+            doiByCase.set(message.case,message.doi);
+          }
           else if(message.type==='execute') {
             if(message.action==='native_paper_body')nativeCases.set(message.id,new URL(message.data.candidate.url).searchParams.get('case'));
             if(message.action==='stream_paper_body'&&message.data.service_id)boundTransfers.set(message.id,message.data);
@@ -455,7 +476,7 @@ app.whenReady().then(async()=>{
     console.log('BODY NATIVE PASS');
   }finally {
     responseEvidence.dispose();terminalEvidence.forEach(hook=>hook.dispose());browser.sessionEvents.routeDownload=routeDownload;
-    await browser.close();window.destroy();server.closeAllConnections();
-    await new Promise(resolve=>server.close(resolve));
+    await browser.close();window.destroy();server.closeAllConnections();secureServer.closeAllConnections();
+    await Promise.all([new Promise(resolve=>server.close(resolve)),new Promise(resolve=>secureServer.close(resolve))]);
   }
-}).then(()=>app.exit(0)).catch(error=>{console.error(error);app.exit(1);});
+})().then(()=>app.exit(0)).catch(error=>{console.error(error);app.exit(1);});

@@ -69,8 +69,9 @@ class _CompletionEnding:
 class MetadataCompletionService:
     """One owner for API or Web Completion per Paper, through actual resource release."""
 
-    def __init__(self, host, *, bridge, login, browser_lock):
+    def __init__(self, host, *, bridge, login, browser_lock, on_metadata_changed=None):
         self.host, self.bridge, self.login, self.browser_lock = host, bridge, login, browser_lock
+        self.on_metadata_changed = on_metadata_changed
         self._jobs = {}
         self._ended = {}
         self._lock = RLock()
@@ -228,8 +229,11 @@ class MetadataCompletionService:
             versions = tuple(SearchCandidate(record.external_ids, candidate, SearchCandidate.native_version_identities(record))
                              for record in linked if (candidate := SearchCandidate.normalize_evidence(record)) is not None)
             expected_target = source_paper.primary_identity if source_paper is not None else paper.primary_identity
-            return repository.commit_completion(job.token, job.task_id, metadata, identities=identities,
+            saved = repository.commit_completion(job.token, job.task_id, metadata, identities=identities,
                 versions=versions, expected_target=expected_target, guard=lambda: self._guard(job, **scope))
+        if self.on_metadata_changed is not None:
+            self.on_metadata_changed(paper, saved)
+        return saved
 
     def _absorb(self, job, target, value, **scope):
         if isinstance(value, Cancelled):

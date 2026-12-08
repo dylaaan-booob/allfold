@@ -29,8 +29,11 @@ Setup installs locked dependencies and builds the UI. It creates a missing local
 
 The first Workspace creation initializes a new Repository. Its single SQLite
 database stores research Workspace records, Paper membership and exclusions,
-and shared bibliographic and material facts. A confirmed missing body clears
-current availability while retaining past acquisition and the metadata freeze.
+and shared bibliographic and material facts. When Allfold confirms a formal
+publication for a selected preprint, the same Paper keeps its shared notes and
+considers the new version for an automatic Body download. A confirmed missing
+original clears its availability and retains the recorded acquisition and
+applicable processed result.
 See [Paper storage](docs/paper-library.md) and the [body service](docs/body-downloads.md).
 
 Connect a local AI client through [Research MCP](docs/research.md) for Search,

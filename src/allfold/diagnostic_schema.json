@@ -685,6 +685,7 @@
         "no-pdf-entry",
         "no-pdf-candidates",
         "non-pdf",
+        "unverified-publication-version",
         "credential-unavailable",
         "credential-scope",
         "provider-unavailable",

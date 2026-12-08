@@ -247,11 +247,11 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     from allfold.application.body_downloads import BodyDownloadService
     from allfold.application.local_body import LocalBodyService
     from allfold.application.metadata_completion import MetadataCompletionService
+    app.state.body_downloads = BodyDownloadService(app.state.workspace_tasks)
     completion = MetadataCompletionService(app.state.workspace_tasks, login=app.state.login, bridge=electron_bridge,
-                                           browser_lock=app.state.browser_task_lock)
+        browser_lock=app.state.browser_task_lock, on_metadata_changed=app.state.body_downloads.metadata_updated)
     app.state.paper_projection = PaperProjection(app.state.workspace_tasks, completion=completion)
     app.state.local_body = LocalBodyService(app.state.workspace_tasks)
-    app.state.body_downloads = BodyDownloadService(app.state.workspace_tasks)
     def workspace_context_changed():
         app.state.workspace_tasks.publish_workspace_context(changes.advance_context)
         return changes.context_stamp

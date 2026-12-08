@@ -453,6 +453,9 @@ class ResearchService:
         if completion := getattr(self, 'completion', None):
             for paper_id in first_selections:
                 completion.start_selected(target.repository_id, paper_id)
+        if request.action == 'select' and self._materials is not None:
+            for paper_id in {item.paper_id for item in result['items'] if item.status in {'selected', 'unchanged'}}:
+                self._materials.start_formal(target.repository_id, paper_id)
         return {'repository_id': target.repository_id, **result}
 
     @staticmethod
@@ -714,6 +717,8 @@ class ResearchService:
                     self._jobs.pop(job.search_id, None)
                     registration.release()
                     job.settled.set()
+            for before, after in job.completion_changes.values():
+                if self._materials is not None:
+                    self._materials.metadata_updated(before, after)
                 if self.completion is not None and not job.cancel.is_set():
-                    for before, after in job.completion_changes.values():
-                        self.completion.start_enriched(job.target.repository_id, before, after)
+                    self.completion.start_enriched(job.target.repository_id, before, after)

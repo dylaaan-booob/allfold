@@ -2294,6 +2294,12 @@ class PaperRepository:
         with self._database.transaction() as connection:
             return self._download_record(connection, paper_id, material_suffix(paper_id, material_id))
 
+    def formal_body_attempted(self, paper_id, primary):
+        with self._database.transaction() as connection:
+            return connection.execute("""SELECT 1 FROM paper_formal_body_attempt
+                WHERE paper_id = ? AND primary_namespace = ? AND primary_value = ?""",
+                (str(paper_id), primary.namespace, primary.value)).fetchone() is not None
+
     def _require_material_target(self, connection, paper, kind, mode, expected_material_id):
         if kind == 'body' and mode == 'initial':
             if paper.body_acquired:
@@ -2320,7 +2326,8 @@ class PaperRepository:
         return f"supplement-{(highest or 0) + 1}"
 
     def begin_download(self, token, *, lifecycle_id, kind='body', operation='download', mode='initial',
-                       expected_material_id=None, display_name=None, require_abstract=False):
+                       expected_material_id=None, display_name=None, require_abstract=False, expected_primary=None,
+                       automatic_formal=False):
         if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
                 or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')):
             raise ValueError('Invalid material target')
@@ -2348,6 +2355,16 @@ class PaperRepository:
             primary = paper.primary_identity
             if primary is None:
                 raise InvalidPaperState("Material acquisition requires a primary identity")
+            if kind == 'body' and expected_primary is not None and primary != expected_primary:
+                raise StaleWriteError("Captured Body version changed")
+            if automatic_formal:
+                if (kind != 'body' or operation != 'download' or not paper.metadata.preprint_versions
+                        or paper.metadata.effective_publication_type not in {'journal', 'conference'}):
+                    raise InvalidPaperState("Automatic formal Body requires a confirmed published target")
+                inserted = connection.execute("INSERT OR IGNORE INTO paper_formal_body_attempt VALUES (?, ?, ?)",
+                    (str(paper.id), primary.namespace, primary.value))
+                if not inserted.rowcount:
+                    raise InvalidPaperState("This formal Body already had an automatic acquisition")
             connection.execute("""INSERT INTO paper_download VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'queued', NULL, NULL) ON CONFLICT(paper_id, target_key) DO UPDATE SET
                 metadata_generation=excluded.metadata_generation, operation_generation=excluded.operation_generation,
@@ -2369,8 +2386,8 @@ class PaperRepository:
         if saved is None or saved.token != token:
             raise StaleWriteError("Different material acquisition")
         if not settlement:
-            if (not saved.active or paper.primary_identity != token.primary
-                    or token.kind == 'body' and paper.token.body_identity != token.write.body_identity):
+            if not saved.active or (token.kind == 'body' and (paper.primary_identity != token.primary
+                    or paper.token.body_identity != token.write.body_identity)):
                 raise StaleWriteError("Captured material authority changed")
             self._require_material_target(connection, paper, token.kind, token.mode, token.expected_material_id)
         return paper, saved
@@ -2452,8 +2469,8 @@ class PaperRepository:
                     raise StaleWriteError("The completed acquisition is no longer the available original")
                 return paper
             self._require_download(connection, token)
-            if direct_identities is not None and not set(direct_identities) <= {
-                    (item.namespace, item.value) for item in paper.identities}:
+            if token.kind == 'body' and direct_identities is not None and not set(direct_identities) <= {
+                    (item.namespace, item.value) for item in paper.target_identities}:
                 raise StaleWriteError('Original Paper candidate identities changed')
             if saved.output is None or saved.output.target != token.relative_path or saved.output.file is None:
                 raise InvalidPaperState('No proven material output')
