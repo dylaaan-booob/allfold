@@ -6,7 +6,7 @@
 
 核对题名、作者、可靠直接标识和版本。原生预印本可先建立 Paper。确认是同一研究的正式出版版本后，沿用该 Paper UUID，并以正式记录作为主要书目。会议论文与独立的扩展期刊论文各有自己的 Paper。若正式与预印本双方已各有 UUID，保留两份记录，核查冲突。两个版本是否提供独立的科学证据还取决于其方法、数据和实际结果。
 
-按需用 `research_read` 的 `paper` scope，指定 `repository_id`、`paper_id`，用 `fields: ["relations", "dates"]` 核对已保存的版本关系和日期证据。可靠关系来自原生版本证据，例如 Crossref 的明确预印本关系或预印本登记的发表 DOI。无互指 ID 的会议论文也可由交叉证据确认，前提是原生预印本明确给出会议及年份，规范化题名与完整有序作者在官方论文集中唯一精确匹配，正式记录有可核验的出版标识且证据一致。无 DOI 的 PMLR 论文使用完整卷内标识。按 Query Guide 的 Exact Lookup 查未确认的正式或预印本线索，重读已保存的关系及主要书目。
+按需用 `research_read` 的 `paper` scope，指定 `repository_id`、`paper_id`，用 `fields: ["relations", "dates"]` 核对已保存的版本关系和日期证据。可靠关系来自原生版本证据，例如 Crossref 的明确预印本关系或预印本登记的发表 DOI。无互指 ID 的会议论文也可由交叉证据确认，前提是原生预印本明确给出会议及年份，规范化题名与完整有序作者在官方论文集中唯一精确匹配，正式记录有可核验的出版标识且证据一致。对无 DOI 的 PMLR 记录，用 `provider: pmlr`、`namespace: pmlr` 按完整卷内标识或论文出版页 URL 做 Exact Lookup。按 Query Guide 查未确认的正式或预印本线索，重读已保存的关系及主要书目。
 
 `first_public_at` 取已确认版本中合格的最早公开日期。正式发表证据和合格的原生预印本 v1 日期均可贡献该值。各项日期保留原始精度。arXiv v1 的提交/处理日期可作为注明口径的公开时间代理。若可靠后续修订日期明确早于 v1，则排除该 v1 日期，重看其他合格证据。无合格依据时留未知。另列对判断有用的 Received、Accepted、在线发表、卷期和实质修订。区分作者自报在审或修回与正式录用。投稿、注册 DOI、数据库收录或主页年份不能代替首公开日期，也不能倒推出构思时间。
 
@@ -15,10 +15,12 @@
 ## 选择原件与补全
 
 1. 读已有 Paper 的 `paper.materials`，按需翻页核查原件、处理结果及任务。先复用与研究目的相符的原件或适用的 processed。不确定时核查文件实际标识、页首版次和内容。对授权位置中尚未入库的文件确认这些事实后，再决定是否受管保存。
-2. 对 Staging 的缺项按需 Exact Lookup。首次成功 Select 后，Allfold 会按合格标识及关系开展必要的 API Completion，并根据新证据追加相应查询。仍缺摘要且有适用网页入口时可继续 Web Completion。已有 Body 的 Paper 也可继续补全可靠的书目、日期及版本证据。读 `completion` 核对任务和终态，再读 `paper` 看实际保存的字段。确需重查 API 目的时，用 `research_complete_metadata` 的 `operation: api`、`refresh: true`。确需网页补全时可用 `operation: web`。需要重试时，只有已结束且符合重试契约的任务才带刚核对的 `task_id` 调用 `research_retry_completion`。摘要缺失或截断时保留该事实。
-3. 具备可靠身份、摘要和相应资格时可首次获取 Body。Supplement 合乎自身准入即可取得。预印本书目 Promotion 为正式版后，或首次 Select 就确认两种版本并采用正式书目时，Allfold 在缺少可用正式原件的情况下触发一次自动获取。先跟进该 Paper 的现有任务，回读材料确认取到的版本。
+2. 对 Staging 的缺项按需 Exact Lookup。首次成功 Select 后，Allfold 会按合格标识及关系开展 API Completion，并根据新证据追加查询。仍缺摘要且有适用网页入口时可继续 Web Completion。已有 Body 的 Paper 也可继续补全书目、日期及版本证据。读 `completion` 核对任务和终态，再读 `paper` 看实际保存的字段。摘要缺失或截断时保留该事实。
+3. 具备可靠身份、摘要和相应资格时可首次获取 Body。Supplement 合乎自身准入即可取得。预印本书目 Promotion 为正式版后，或首次 Select 就确认两种版本并采用正式书目时，Allfold 可为该正式版本自动获取一次 Body。只有已核实的正式版来源或同版镜像能完成此次自动获取。先跟进该 Paper 的现有任务，回读材料确认取到的版本。
 4. 取得失败时按[访问协调](#访问协调)查看原任务，再查由出版社或合法公开仓储提供的同一版本原件。核对实际版本后按 Handoff 导入。自动正式获取失败或取消时，可以继续使用原已关联的预印本及仍适用的 processed。正式原件暂不可得时，可读取可靠关联的预印本，论断限定于实际读取的版本。
 5. 在正文脚注、附录说明、Code/Data Availability、引用或项目主页按需追查决定性材料。例如命题只在 Supplement 证明，则先拿该补充证明；经验增益若依赖特殊预处理，则定位实际配置、代码及其版本。先确认归属与作用，同一已关联文件不重复导入。合法公开的指定 Supplement URL 可以受管下载；机构权限文件通过正常入口和获准交互取得后导入。公开 Supplement 传输不继承机构认证。缺少合法访问或宿主能力时记录哪一条主张仍无法核实。
+
+重查已有关系或缺项时，从 `completion` 的 `lookup_targets` 选择需要重查的条目，每项保留 `provider`、`namespace`、`identifier` 和 `capability`。调用 `research_complete_metadata`，传 `operation: api` 与非空 `refresh_targets`。确需重查全部 API 目标时改用 `refresh: true`。确需网页补全时用 `operation: web`。已结束且可重试的补全任务用 `research_retry_completion`，传刚核对的 `task_id`。
 
 ## 受管下载、交付与修复
 
@@ -47,7 +49,7 @@ Access Read、Prepare、WoS、Web Completion、Body 各有自己的状态。让 
 
 ## 从原件到可定位的科学证据
 
-Body 与 PDF Supplement 成功关联后自动处理，非 PDF Supplement 保留原件。处理失败时仍可读已成功关联的 PDF。列表的 Body PDF、processed 与 Paper Note 可用性来自保存的快照。需要核查实际文件时读 `paper.materials.items` 对齐 `material_id`、`original_task_id`、`source_version` 和 `processing`，并用 `research_locate_material` 定位 `original`，或选 `processed` 并传所需的 `processing.result_id`。MCP 返回本地位置，实际阅读依赖宿主的文件访问能力。
+Body 与 PDF Supplement 成功关联后自动处理，非 PDF Supplement 保留原件。处理失败时仍可读已成功关联的 PDF。要核查实际文件，用 `paper.materials.items` 对齐 `material_id` 与 `original_task_id`。原件查看 `available` 与 `source_version`，处理结果查看 `processing.result_available`。用 `research_locate_material` 定位 `original`，或选 `processed` 并将观察到的 `processing.result_id` 作为 `result_id`。MCP 返回本地位置，实际阅读依赖宿主的文件访问能力。
 
 processed 结果的 document.md、assets/ 和 pages.json 是一组。按 Markdown 中的相对引用读公式、表格或插图 PNG；pages.json 的 page、start_line、end_line 都从 1 起，行范围含两端。将决定性公式核回原始 PDF 对应页，尤其是负号、上下标、量词、图例或未提取的表格。转换 succeeded 也可能有无可读文本等警告；原页仍可能可读。不把提取损坏或缺失误判成作者出错或未报告。
 

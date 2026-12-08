@@ -132,7 +132,7 @@ Pilot Search 贯穿问题形成、摘要筛选、正文阅读后的证据驱动�
 
 专业文献业务优先使用 Allfold Research MCP（共同接入规则见 §4.6）。每次 `research_search` 选择一个 Provider，按 `research_read` 的 `query_guide` scope 及实际 schema 使用原生语义；按需读取 `configured_sources` 确认已配置范围。不得假定所有 Provider 都支持相同的布尔、标题、日期、全文、排序或关系字段；不另建通用布尔翻译器、专用 API 客户端或重复文献缓存。可用宿主合法调查能力补足特定科研材料的发现与取得，不另建常规专业数据库访问机制。
 
-正式期刊 Keyword Search 中，省略 `issns` 使用当前 Configured Journals。显式非空列表限定本次查询且可超出配置。默认期刊未配置或列表明确为空时，期刊范围为空。会议 Keyword Search 按 Query Guide 用明确的 OpenAlex Source ID 限定会议系列，论文出版入口仍以具体记录为准。Exact Lookup、Citation Search、Related Search 不受默认 ISSN 范围限制。预印本采用原生条件，已保存 Category 可供参考。OpenAlex 相应 Works 接口默认 Core Corpus。科研范围和查询默认配置分别判断。来源展示归并不扩大查询或机构访问资格。必要时核对查询返回的实际来源。
+正式期刊 Keyword Search 中，省略 `issns` 使用当前 Configured Journals。显式非空列表限定本次查询且可超出配置。默认期刊未配置或列表明确为空时，期刊范围为空。会议 Keyword Search 用 `provider: openalex` 和 `scope: conference`，从 `configured_sources` 选择已配置会议的 `source_ids`。论文出版入口以具体记录为准。Exact Lookup、Citation Search、Related Search 不受默认 ISSN 范围限制。预印本采用原生条件，已保存 Category 可供参考。OpenAlex 相应 Works 接口默认 Core Corpus。科研范围和查询默认配置分别判断。来源展示归并不扩大查询或机构访问资格。必要时核对查询返回的实际来源。
 
 普通记录或关系查询返回 `search_id`，由 Allfold 分批保存可用结果；取消或部分失败保留已提交批次，按实际状态读取或使用 `research_cancel`。Concept Lookup、Count 和 Group By 为直接查询，不创建普通 Search ID 或 Search History 行。普通记录 Search 的正整数 `limit` 限定获取范围，省略表示请求全部可访问匹配记录；Exact Lookup 由明确标识列表决定范围。主动选择相称的获取量，不为补足固定新增量反复请求。执行预算、分页、限流及必要恢复由 Allfold 处理；使用实际查询范围和结束事实判断，不管理底层调度参数。
 
@@ -151,7 +151,7 @@ Read 读取已经保存的本地事实，不触发网络查询、元数据补全
 | `search_history` / `search` | 查询条件、执行状态、实际范围、计数与结束原因 |
 | `paper` | 单篇论文必要的书目、摘要、词汇、日期、版本关系、来源及材料详情 |
 
-列表按需读取书目及 `fields=["abstract"]` 摘要。缺失摘要为 null，命中共享 Paper 的 Staging 复用共享摘要。Workspace Papers、Library Papers、已匹配的 Staging 及 Search Results 报告三项保存的可用性。Body PDF 由已关联原件及其已确认的缺失状态决定。processed 取当前 Body 适用的结果，原件缺失或重转任务运行仍可有可用结果。Paper Note 可用性表示笔记有内容。列表使用保存的快照，实际文件由详情或 Locate 核查，Note Markdown 经 §5.5 的独立 scope 读取。按需求指定本地 `limit` 与 `offset`，按 `next_offset` 继续。Search 获取量和 Read 读取量各自设定，筛选改变列表成员后重新判断分页位置。
+列表按需读取书目及 `fields=["abstract"]` 摘要，包括传 `source_key` 的 Library Papers。缺失摘要为 null，命中共享 Paper 的 Staging 复用共享摘要。Workspace Papers、Library Papers、Staging 及 Search Results 报告三项保存的事实。`body_status` 反映已关联原件及其缺失状态。`processed_available` 取当前 Body 适用的已保存处理结果，原件缺失或重转任务运行时仍可有可用结果。`note_available` 表示 Paper Note 有内容。未匹配 Paper 的候选三项各为 null。实际文件由详情或 Locate 核查，Note Markdown 经 §5.5 的独立 scope 读取。按需求指定本地 `limit` 与 `offset`，按 `next_offset` 继续。Search 获取量和 Read 读取量各自设定，筛选改变列表成员后重新判断分页位置。
 
 区分真实匹配数、实际取得记录、可识别记录和 Workspace 新增；区分零命中、无可用记录、无新增、部分结果、取消、访问/凭据/解析失败和资源限制。WoS 以实际返回及可识别结果判断覆盖；合格混合字母数字 accession 和缺失/无效 UT 时的合格 DOI、PMID 均按当前身份契约处理，原始记录计数不等于已保存论文数。引文及相关论文查询可用已有或排除记录的可靠标识作为种子，不自动纳入种子或递归扩展；OpenCitations 等未解析标识按需 Exact Lookup，不强行生成 Paper。需要时读取 `relation_facts` 中当前 Repository 会话的关系条目及 available、truncated、分页事实；它不是完整持久档案，受实际查询及 Reset、Delete、Repository rebind、应用重启的生命周期影响。
 
@@ -199,7 +199,7 @@ First Public（first_public_at）表示当前可靠证据所支持的最早首�
 
 首次 Select 自动启动适用的 API Completion，按合格标识与关系派生并逐步完成查询目的。已选 Paper 的新线索可增加相应目的。仍缺摘要且有适用网页入口时可继续 Web Completion。对 Staging 的缺项用定向 Exact Lookup。摘要缺失或截断时保留该事实。
 
-按 `completion` scope 跟进任务，读取 Paper 核实实际补全。需要明确重查 API 目的时用 `research_complete_metadata` 的 `operation: api` 和 `refresh: true`。对支持重试的已结束任务，可按实际契约用 `research_retry_completion`。具备摘要、可靠身份及相应资格的 Paper 可首次获取正文。Supplement 按自身准入取得。
+按 `completion` scope 跟进任务，读取 Paper 核实实际补全。需要重查已有关系或缺项时，从 `lookup_targets` 选取目标传为 `refresh_targets`，用 `research_complete_metadata` 的 `operation: api` 重查所选目标。重查全部 API 目标时用 `refresh: true`。所选目标绕过其已完成记录及空结果缓存。对支持重试的已结束任务，可按实际契约用 `research_retry_completion`。具备摘要、可靠身份及相应资格的 Paper 可首次获取正文。Supplement 按自身准入取得。
 
 已取得 Body 的 Paper 可继续吸收合格的书目、身份和日期证据。同版补全保护已保存的摘要，Promotion 采用有证据支持的正式书目，保留预印本证据和独立日期。
 

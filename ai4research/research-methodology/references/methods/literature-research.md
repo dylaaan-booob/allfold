@@ -31,7 +31,11 @@
 | 谁提供论证基础，谁后来检验或挑战它？ | Citation Search 从一项可靠原生身份查 references（后向）或 citations（前向）。OpenCitations Index 提供关系标识，必要时另用 Exact Lookup 取回作品；OpenAlex 另支持 raw_references。 |
 | 哪些研究处理了相近问题？ | Related Search 用 OpenAlex Related Works 或 PubMed Similar Articles 找候选。相关性和引用均需回到实际内容核查；可用已保存或排除记录的可靠标识为种子，不因此纳入种子或递归遍历。 |
 
-正式期刊 Keyword 查询省略 `issns` 表示当前 Configured Journals，未配置时范围为空。显式非空列表只限定本次，可含配置外 ISSN。显式空列表产生空范围且不联系 Provider。需要检索会议论文时，按 Query Guide 用明确的 OpenAlex Source ID 限定会议系列，回读命中的具体论文出版入口。按实际范围选择入口并标注覆盖。显示上归并的来源不扩大查询或机构资格。Exact、Citation、Related 不继承默认 ISSN。预印本采用原生条件，保存的 Category 可供参考。arXiv 可按类别、原生表达式和 UTC submittedDate 检索，bioRxiv/medRxiv 用两端齐全的发布日期及可选类别。按研究领域选择，留意不同日期字段。OpenAlex 相应 Works 路由默认 Core Corpus。
+正式期刊 Keyword 查询省略 `issns` 表示当前 Configured Journals，未配置时范围为空。显式非空列表只限定本次，可含配置外 ISSN。显式空列表产生空范围且不联系 Provider。
+
+检索会议论文时，Keyword 查询用 `provider: openalex`、`scope: conference`，从 `configured_sources` 取已配置会议的 Source ID 填入 `source_ids`。Source ID 限定会议系列，具体论文的出版入口在结果中核对。按实际范围标注查询覆盖，显示上归并的来源不扩大查询或机构资格。
+
+Exact、Citation、Related 不继承默认 ISSN。预印本采用原生条件，保存的 Category 可供参考。arXiv 可按类别、原生表达式和 UTC submittedDate 检索，bioRxiv/medRxiv 用两端齐全的发布日期及可选类别。按研究领域选择，留意不同日期字段。OpenAlex 相应 Works 路由默认 Core Corpus。
 
 Concept Lookup、Count、Group By 直接返回，没有普通 Search ID 或 History 行。普通论文与关系查询返回 `search_id`。据当前决策价值选取相称的 `limit`，正整数限定获取、缺省表示请求全部可访问匹配。Exact 的范围由标识决定。Allfold 管理分批写入、分页、资源及恢复，取消和部分失败后复用已提交批次，必要时按目标和 `search_id` 用 `research_cancel`。只比较同一口径的数据：总匹配、实际取得、可识别、Workspace 新增和原生关系条目各自有意义。WoS 的合格混合字母数字 accession 可作可靠身份，UT 缺失或无效时可由合格 DOI 或 PMID 识别；原始行数含重复、无身份等记录。区分零匹配、无可用、无新增、部分完成、取消和访问/凭据/解析/资源限制。不能从任一错误推出无相关研究。
 
@@ -47,7 +51,9 @@ Concept Lookup、Count、Group By 直接返回，没有普通 Search ID 或 Hist
 | `paper` | 按需取单篇的书目、摘要、词汇、日期、关系与来源。读取 Staging 用 `workspace_id` 与 `staging_id`。已有 Paper 用 `paper_id`，可查看材料详情。 |
 | `relation_facts` | 给定目标与 search_id 读取临时 raw/unresolved 关系，留意 available、truncated、分页及上游覆盖。Reset、Delete、Repository rebind 或重启后可能不可用；Remove 保留当前会话条目。持久 History 计数不等于可重读全部关系。 |
 
-筛选摘要时在 `current_results`、`new_records`、`staging` 或 `papers` 批量传 `fields: ["abstract"]`。缺失返回 null，命中共享 Paper 的 Staging 使用共享摘要。按列表中的 Body PDF、processed 与 Paper Note 可用性决定下一步，实际文件和笔记分别按需打开。按决策需要和上下文容量设 `offset`、`limit`。本地 `limit` 正数取一页，省略或 null 从 `offset` 起取全部，按 `next_offset` 继续。它与 Search 的获取量独立。Select/Exclude 会改变当前列表，边读边筛时保留已观察身份，重新读受影响页，防止按旧 offset 跳过候选。
+筛选摘要时在 `current_results`、`new_records`、`staging`、`papers` 或 `library_papers` 批量传 `fields: ["abstract"]`。缺失返回 null，命中共享 Paper 的 Staging 使用共享摘要。`library_papers` 可同时用 `source_key` 查看指定来源的 Paper。按决策需要和上下文容量设 `offset`、`limit`。本地 `limit` 正数取一页，省略或 null 从 `offset` 起取全部，按 `next_offset` 继续。它与 Search 的获取量独立。Select/Exclude 会改变当前列表，边读边筛时保留已观察身份，重新读受影响页，防止按旧 offset 跳过候选。
+
+列表用保存的快照报告三项状态。`body_status` 的 `available` 表示已关联且未确认缺失，`missing` 表示已确认缺失，`not_acquired` 表示尚无关联。`processed_available` 表示当前 Body 有适用的已保存处理结果，`note_available` 表示共享 Paper Note 有内容。未匹配 Paper 的候选三项各为 null。进一步核查时再读[材料详情](evidence-acquisition-reading.md#从原件到可定位的科学证据)或[指定笔记](knowledge-integration.md#读取与保存研究笔记)。
 
 由研究者或受托 AI 自主判断候选能提供的定义、结果、证明工具、反例、可替代假设或跨领域联系。通过 `research_screen` 显式指定目标及操作，检查实际回执。
 
