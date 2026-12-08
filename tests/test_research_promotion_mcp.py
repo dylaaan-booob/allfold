@@ -96,11 +96,11 @@ def crossref(*papers):
     return httpx.Response(200, json={'message': {'total-results': len(papers), 'items': list(papers)}})
 
 
-async def completion(session, target):
+async def completion(session, target, *, after_task_id=None):
     async with asyncio.timeout(8):
         while True:
             task = (await research_read(session, 'completion', **target))['completion']
-            if task and task['status'] != 'running':
+            if task and task['task_id'] != after_task_id and task['status'] != 'running':
                 return task
             await asyncio.sleep(.02)
 
@@ -618,7 +618,8 @@ def test_late_native_relation_reports_two_saved_owners_without_merging_them(tmp_
                 formal = await screen(session, ws, 'select', await formal_search(session, ws))
                 preprint_target = {'repository_id': ws['repository_id'], 'paper_id': preprint['paper_id']}
                 formal_target = {'repository_id': ws['repository_id'], 'paper_id': formal['paper_id']}
-                assert (await completion(session, preprint_target))['status'] == 'completed'
+                initial = await completion(session, preprint_target)
+                assert initial['status'] == 'completed'
                 assert (await completion(session, formal_target))['status'] == 'completed'
                 assert preprint['paper_id'] != formal['paper_id']
 
@@ -627,8 +628,11 @@ def test_late_native_relation_reports_two_saved_owners_without_merging_them(tmp_
                     query_type='exact', provider='arxiv', namespace='arxiv', identifiers=[ARXIV]))
                 history = await settled_search(session, ws, started['search_id'])
                 assert 'two saved Papers' in history['issue']
+                automatic = await completion(session, preprint_target, after_task_id=initial['task_id'])
+                assert automatic['reason'] == 'version_identity_conflict'
                 await call(session, 'complete_metadata', target=preprint_target, operation='api', refresh=True)
-                assert (await completion(session, preprint_target))['reason'] == 'version_identity_conflict'
+                refreshed = await completion(session, preprint_target, after_task_id=automatic['task_id'])
+                assert refreshed['reason'] == 'version_identity_conflict'
                 saved = (await research_read(session, 'papers', **ws))['items']
                 assert {item['paper_id']: item['identity']['value'] for item in saved} == {
                     preprint['paper_id']: ARXIV, formal['paper_id']: FORMAL}
