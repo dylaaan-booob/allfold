@@ -2,6 +2,7 @@
 const {app,BrowserWindow}=require('electron');
 const assert=require('node:assert/strict'),http=require('node:http'),https=require('node:https'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {randomUUID,X509Certificate}=require('node:crypto');
+const {once}=require('node:events');
 app.commandLine.appendSwitch('no-proxy-server');
 const fixtureHosts=['oce.ovid.com','assets.ovid.com','www.nature.com','journals.lww.com','www.sciencedirect.com','opg.optica.org','ieeexplore.ieee.org','x.biomedcentral.com','pubs.rsc.org','journals.plos.org','www.mdpi.com','x.copernicus.org','pubs.acs.org','academic.oup.com','pubs.aip.org','jamanetwork.com','rupress.org','ashpublications.org','iovs.arvojournals.org','pubs.geoscienceworld.org','www.cambridge.org','www.bmj.com','www.degruyterbrill.com','www.emerald.com','brill.com','elifesciences.org','www.thieme-connect.com','www.microbiologyresearch.org','epubs.siam.org','onlinelibrary.wiley.com','hindawi.com'];
 const readerAsset='https://pdf.sciencedirectassets.com/1-s2.0-S1234567812345678/main.pdf';
@@ -16,6 +17,7 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
   const ebscoPdf='https://content.ebscohost.com/files/licensed?Signature=A%2FB';
   const resultsPath='/c/test-profile/search/results';
   const recordPath='/c/test-profile/search/details/record';
+  const replacementPath='/ebsco-search-replacement',replacementRequest=Promise.withResolvers();
   const viewerPath='/c/test-profile/viewer/pdf/record',viewerQuery='?intent=download%20now';
   const recordDetails='/api/viewer/v6/details/record',downloadLink='/record-access/record';
   const requestPDF='<script>fetch('+JSON.stringify(ebscoPdf)+').catch(()=>{});</script>';
@@ -80,8 +82,10 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
       +'event.preventDefault();history.pushState(null,"",event.currentTarget.href+"?db=licensed");'
       +'document.querySelector("main").innerHTML='+JSON.stringify('<h1>Licensed fixture</h1>'+recordMetadata)+';});</script>';
     if(ebscoMode==='replace-search' && !current.searchParams.has('replacement'))
-      results='<main><h1>Search results</h1></main>'+pendingImage
-        +'<script>setTimeout(()=>location.replace(location.href+"&replacement=1"),800);</script>';
+      results='<main aria-busy="true"><h1>Search results</h1></main>'+pendingImage
+        +'<script>fetch('+JSON.stringify(replacementPath)+').then(response=>response.text())'
+        +'.then(()=>location.replace(location.href+"&replacement=1"));</script>';
+    if(current.pathname===replacementPath){replacementRequest.resolve(response);return;}
     if(current.pathname==='/ebsco-pending-image')return;
     if(ebscoMode.startsWith('profile-postback') && current.pathname==='/webauth/Community.aspx') {
       if(ebscoMode==='profile-postback-redirect-post' && !current.search) {
@@ -628,16 +632,51 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
       assert.equal(requests.filter(request=>request.url.startsWith(resultsPath)).length,1,'only the local document read is retried');
     } finally {browser.documents.call=documentCall;}
     ebscoMode='replace-search';
-    let replacementStarted=false;
-    browser.events.once('tab-created',(_event,tab)=>{
-      tab.view.webContents.on('did-start-navigation',(event,url,inPlace,main)=>{
-        if((event.isMainFrame ?? main) && !(event.isSameDocument ?? inPlace) && (event.url ?? url).endsWith('&replacement=1'))
-          replacementStarted=true;
-      });
-    });
-    const replacedSearch=await invoke('extract_paper_pdf_clues',licensed);
-    assert.equal(replacedSearch.pdf_clues?.candidates[0]?.url,ebscoPdf,JSON.stringify({replacedSearch,requests}));
-    assert.ok(replacementStarted,'a full replacement triggers a fresh observation of the same search');
+    const resultDocuments=[],replacementEvents=[];
+    let initialDocumentId;
+    browser.documents.call=async (binding,action,args,options)=>{
+      const clue=await documentCall(binding,action,args,options);
+      if(action!=='ebsco' || args.mode!=='results')return clue;
+      const replacement=new URL(binding.url);
+      if(replacement.searchParams.has('replacement')) {
+        assert.notEqual(clue.documentId,initialDocumentId,'replacement uses a new document');
+        resultDocuments.push('replacement');
+        return clue;
+      }
+      assert.deepEqual(resultDocuments,[]);
+      assert.equal(clue.ready,false);
+      resultDocuments.push('initial');
+      initialDocumentId=clue.documentId;
+      const contents=browser.tabs.get(binding.pageId).view.webContents;
+      replacement.searchParams.set('replacement','1');
+      const started=(event,url,inPlace,main)=>{
+        if((event.isMainFrame ?? main) && !(event.isSameDocument ?? inPlace) && (event.url ?? url)===replacement.href)
+          replacementEvents.push('started');
+      };
+      contents.on('did-start-navigation',started);
+      const controller=new AbortController();
+      const signal=AbortSignal.any([controller.signal,options.signal,
+        AbortSignal.timeout(Math.max(1,options.deadline-Date.now()))]);
+      // The page asks for permission to replace itself while its unrelated image is pending.
+      // Release it after the first probe so the next probe observes the replacement document.
+      try {
+        const ready=once(contents,'dom-ready',{signal});
+        await Promise.all([ready,replacementRequest.promise.then(response=>response.end('replace'))]);
+        assert.equal(contents.getURL(),replacement.href);
+        replacementEvents.push('ready');
+      } finally {
+        controller.abort();
+        contents.removeListener('did-start-navigation',started);
+      }
+      return clue;
+    };
+    try {
+      const replacedSearch=await invoke('extract_paper_pdf_clues',licensed);
+      assert.equal(replacedSearch.pdf_clues?.candidates[0]?.url,ebscoPdf,
+        JSON.stringify({replacedSearch,requests,resultDocuments,replacementEvents}));
+      assert.deepEqual(replacementEvents,['started','ready']);
+      assert.deepEqual(resultDocuments,['initial','replacement']);
+    } finally {browser.documents.call=documentCall;}
     ebscoMode='expired-search';await freshProfile();
     const expiredSearch=await invoke('extract_paper_pdf_clues',licensed);
     assert.equal(expiredSearch.diagnostic?.code,'content_access_blocked',JSON.stringify(expiredSearch));
