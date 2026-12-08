@@ -49,7 +49,9 @@ Access Read、Prepare、WoS、Web Completion、Body 各有自己的状态。让 
 
 ## 从原件到可定位的科学证据
 
-Body 与 PDF Supplement 成功关联后自动处理，非 PDF Supplement 保留原件。处理失败时仍可读已成功关联的 PDF。要核查实际文件，用 `paper.materials.items` 对齐 `material_id` 与 `original_task_id`。原件查看 `available` 与 `source_version`，处理结果查看 `processing.result_available`。用 `research_locate_material` 定位 `original`，或选 `processed` 并将观察到的 `processing.result_id` 作为 `result_id`。MCP 返回本地位置，实际阅读依赖宿主的文件访问能力。
+Body 与 PDF Supplement 成功关联后自动处理，非 PDF Supplement 保留原件。处理失败时仍可读已成功关联的 PDF。列表报告已保存的可用性。核查实际文件时，从 `paper.materials.items` 对齐 `material_id` 与 `original_task_id`。原件的 `available` 与处理结果的 `processing.result_available` 中，`true` 表示可读，`false` 表示缺失或尚无处理结果，`null` 表示无法安全核查。原件版本取 `source_version`，处理结果版本取 `processing.result_source_version`。版本未知或尚无处理结果时，相应版本字段为 `null`。
+
+用 `research_locate_material` 定位 `original` 或 `processed`。定位处理结果时，将观察到的 `processing.result_id` 作为 `result_id`。`status` 为 `available` 时返回可用的本地路径，为 `missing` 时表示缺失，为 `uncheckable` 时表示无法安全核查。核对返回的 `original_task_id`、对应文件的 `source_version` 及已关联处理结果的 `result_id`。实际阅读依赖宿主的本地文件访问能力。
 
 processed 结果的 document.md、assets/ 和 pages.json 是一组。按 Markdown 中的相对引用读公式、表格或插图 PNG；pages.json 的 page、start_line、end_line 都从 1 起，行范围含两端。将决定性公式核回原始 PDF 对应页，尤其是负号、上下标、量词、图例或未提取的表格。转换 succeeded 也可能有无可读文本等警告；原页仍可能可读。不把提取损坏或缺失误判成作者出错或未报告。
 
