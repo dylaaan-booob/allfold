@@ -1143,14 +1143,33 @@ class PaperRepository:
 
     @staticmethod
     def _staging_identities(connection, workspace_key, staging_id):
-        return tuple(DirectIdentity(*row) for row in connection.execute("""SELECT namespace, normalized_value
-            FROM workspace_staging_identity WHERE workspace_id = ? AND staging_id = ? ORDER BY namespace, normalized_value""",
-            (workspace_key, staging_id)))
+        row = connection.execute("SELECT identities FROM workspace_staging WHERE workspace_id = ? AND staging_id = ?",
+                                 (workspace_key, staging_id)).fetchone()
+        if row is None:
+            return ()
+        identities = tuple(sorted(DirectIdentity(*key) for key in json.loads(row["identities"])))
+        return _publication_identities(identities) or identities
+
+    @staticmethod
+    def _staging_alias_matches(connection, workspace_key, identity):
+        if identity.namespace == "openalex":
+            # Several Work-only candidates can share this discovery key.
+            aliases = "CROSS JOIN json_each(s.identities) AS i"
+            match = """json_extract(s.identities, '$[0][0]') = 'openalex'
+                AND json_extract(i.value, '$[0]') = ? AND json_extract(i.value, '$[1]') = ?"""
+        else:
+            aliases = "JOIN workspace_staging_identity AS i USING (workspace_id, staging_id)"
+            match = "i.namespace = ? AND i.normalized_value = ?"
+        return connection.execute(f"""SELECT s.staging_id, s.rowid, s.quarantined,
+            json_extract(s.metadata, '$.publication_type') AS publication_type,
+            coalesce(json_extract(s.metadata, '$.source_identity.source_id'),
+                json_extract(s.metadata, '$.source_identity.openalex_source_id')) AS source_id
+            FROM workspace_staging AS s {aliases} WHERE s.workspace_id = ? AND {match}""",
+            (workspace_key, identity.namespace, identity.value))
 
     def _related_staging(self, connection, workspace_key, identities, publication_type, source):
         known = set(identities)
         formal = {"journal", "conference"}
-        anchored = publication_type in formal and bool(_publication_identities(identities))
         source_id = (source.source_id if isinstance(source, OpenAlexSource)
                      else source.openalex_source_id if isinstance(source, SerialSource) else None)
         stages = {}
@@ -1159,22 +1178,21 @@ class PaperRepository:
         while known - inspected:
             for identity in known - inspected:
                 inspected.add(identity)
-                row = connection.execute("""SELECT s.staging_id, s.rowid, s.quarantined,
-                    json_extract(s.metadata, '$.publication_type') AS publication_type,
-                    coalesce(json_extract(s.metadata, '$.source_identity.source_id'),
-                        json_extract(s.metadata, '$.source_identity.openalex_source_id')) AS source_id
-                    FROM workspace_staging_identity AS i
-                    JOIN workspace_staging AS s USING (workspace_id, staging_id)
-                    WHERE i.workspace_id = ? AND i.namespace = ? AND i.normalized_value = ?""",
-                    (workspace_key, identity.namespace, identity.value)).fetchone()
-                # A shared Work ID cannot resolve a candidate from another venue.
-                distinct = (row is not None and anchored and identity.namespace == "openalex"
-                    and row["publication_type"] in formal and (publication_type != row["publication_type"]
-                    or source_id is not None and row["source_id"] is not None and source_id != row["source_id"]))
-                if row is not None and row["staging_id"] not in stages and not distinct:
-                    stages[row["staging_id"]] = row
-                    if not row["quarantined"]:
-                        known.update(self._staging_identities(connection, workspace_key, row["staging_id"]))
+                matches = self._staging_alias_matches(connection, workspace_key, identity).fetchall()
+                if identity.namespace == "openalex":
+                    matches = [row for row in matches if not (
+                        publication_type in formal and row["publication_type"] in formal
+                        and (publication_type != row["publication_type"] or (
+                            source_id is not None and row["source_id"] is not None and source_id != row["source_id"])))]
+                    if len(matches) > 1:
+                        same_source = [row for row in matches
+                            if (row["publication_type"], row["source_id"]) == (publication_type, source_id)]
+                        matches = same_source if len(same_source) == 1 else ()
+                for row in matches:
+                    if row["staging_id"] not in stages:
+                        stages[row["staging_id"]] = row
+                        if not row["quarantined"]:
+                            known.update(self._staging_identities(connection, workspace_key, row["staging_id"]))
                 owner = connection.execute("""SELECT paper_id FROM paper_identities
                     WHERE namespace = ? AND normalized_value = ?""", (identity.namespace, identity.value)).fetchone()
                 if owner is not None and owner[0] not in owners:
@@ -1390,7 +1408,7 @@ class PaperRepository:
             connection.execute("DELETE FROM workspace_staging_identity WHERE staging_id = ? AND namespace = 'openalex'",
                                (staging_id,))
         connection.executemany("INSERT OR IGNORE INTO workspace_staging_identity VALUES (?, ?, ?, ?)",
-            [(workspace_key, item.namespace, item.value, staging_id) for item in publication_ids or identities])
+            [(workspace_key, item.namespace, item.value, staging_id) for item in publication_ids])
         return staging_id, not stages, saved.title
 
     @staticmethod
@@ -1808,10 +1826,8 @@ class PaperRepository:
 
     def _matching_staging(self, connection, workspace_id, identities, owner):
         workspace_key = str(workspace_id)
-        stages = {row["staging_id"]: row for identity in identities for row in connection.execute("""SELECT s.staging_id,
-            json_extract(s.metadata, '$.publication_type') AS publication_type FROM workspace_staging_identity AS i JOIN workspace_staging AS s USING (workspace_id, staging_id)
-            WHERE i.workspace_id = ? AND i.namespace = ? AND i.normalized_value = ? AND s.quarantined = 0""",
-            (workspace_key, identity.namespace, identity.value))}
+        stages = {row["staging_id"]: row for identity in identities
+                  for row in self._staging_alias_matches(connection, workspace_key, identity) if not row["quarantined"]}
         matching = []
         for stage in stages.values():
             aliases = self._staging_identities(connection, workspace_key, stage["staging_id"])

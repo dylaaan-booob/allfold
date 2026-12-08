@@ -2,16 +2,18 @@
 
 import asyncio
 from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
 import pymupdf
 import pytest
 
-from allfold.config import ConfiguredSource, LibraryState
+from allfold.config import ConfiguredSource
 from allfold.persistence.user_state import compare_write_user_state, read_user_state
 from allfold.source_identity import OpenAlexSource
 from electron_test_helpers import PendingBridge
+from safety_config_helpers import current_library
 from test_formal_body_handoff import locate, pdf_with_text, processed_body, stream_call, transfer
 from test_research_mcp import call, mcp_action, mcp_session, monitor, research_read, research_server, settled_search, work
 from test_research_promotion_mcp import completion, crossref, crossref_paper, screen, search_result, workspace
@@ -27,11 +29,11 @@ TITLE = 'Mixture Proportion Estimation and Weakly-supervised Kernel Test for Con
 AUTHORS = ('Yushi Hirose', 'Akito Narahara', 'Takafumi Kanamori')
 
 
-def configured_conference(tmp_path):
-    config = monitor(tmp_path)
+def configured_conference(tmp_path, *, followed=False):
+    config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     saved = read_user_state(config, allow_missing=True)
-    sources = (ConfiguredSource(identity=OpenAlexSource(source_id=SOURCE), name=AISTATS, source_type='conference'),)
-    compare_write_user_state(config, LibraryState(sources=sources), saved.revision)
+    source = ConfiguredSource(identity=OpenAlexSource(source_id=SOURCE), name=AISTATS, source_type='conference')
+    compare_write_user_state(config, replace(saved.state, sources=(*saved.state.sources, source)), saved.revision)
     return config
 
 
@@ -122,7 +124,9 @@ def test_keyword_search_uses_an_explicit_configured_conference_source(tmp_path):
         asyncio.run(exercise())
 
 
-def test_journal_keyword_search_preserves_primary_location_with_a_secondary_pmlr_location(tmp_path):
+@pytest.mark.parametrize('scopes', [('conference', 'journal'), ('journal', 'conference')],
+                         ids=['conference-first', 'journal-first'])
+def test_keyword_search_preserves_each_location_of_a_work_without_a_doi(tmp_path, scopes):
     record = work(7152366616)
     record.update(doi=None, locations=[record['primary_location'], openalex_conference()['primary_location']])
 
@@ -130,16 +134,25 @@ def test_journal_keyword_search_preserves_primary_location_with_a_secondary_pmlr
         assert request.url.host == 'api.openalex.org'
         return works(record)
 
-    with research_server(tmp_path, respond) as (ui, csrf):
+    with research_server(tmp_path, respond, config=configured_conference(tmp_path, followed=True)) as (ui, csrf):
         access = mcp_action(ui, csrf, 'enable')
 
         async def exercise():
             async with mcp_session(access) as session:
-                ws = await workspace(session, 'Journal discovery')
-                row = await search_result(session, ws, query_type='keyword', provider='openalex',
-                                          scope='journal', expression='controlled paper')
-                assert row['source_name'] == 'Fixture Journal'
-                assert row['identity'] == {'namespace': 'openalex', 'value': 'W7152366616'}
+                ws = await workspace(session, 'Journal and conference discovery')
+                staged = {}
+                for scope in scopes * 2:
+                    query = {'source_ids': [SOURCE]} if scope == 'conference' else {}
+                    row = await search_result(session, ws, query_type='keyword', provider='openalex',
+                                              scope=scope, expression='controlled paper', **query)
+                    assert row['source_name'] == (AISTATS if scope == 'conference' else 'Fixture Journal')
+                    assert row['identity'] == {'namespace': 'openalex', 'value': 'W7152366616'}
+                    assert staged.setdefault(scope, row['staging_id']) == row['staging_id']
+                assert staged['journal'] != staged['conference']
+                rows = (await research_read(session, 'staging', **ws))['items']
+                assert {row['staging_id']: row['source_name'] for row in rows} == {
+                    staged['journal']: 'Fixture Journal', staged['conference']: AISTATS,
+                }
 
         asyncio.run(exercise())
 
@@ -305,15 +318,17 @@ def test_staged_conference_relation_reuses_the_paper_selected_in_another_workspa
         asyncio.run(exercise())
 
 
+@pytest.mark.parametrize('date_label', ['published', 'issued'])
 @pytest.mark.parametrize('preprint_linked', [False, True])
-def test_crossref_conference_publication_replaces_an_earlier_openalex_date(tmp_path, preprint_linked):
+def test_crossref_conference_publication_replaces_an_earlier_openalex_date(tmp_path, preprint_linked, date_label):
     doi = '10.5555/conference-date'
     discovered = openalex_conference()
     location = {**discovered['primary_location'], 'landing_page_url': f'https://doi.org/{doi}'}
     discovered.update(doi=f'https://doi.org/{doi}', primary_location=location, locations=[location])
     publisher = crossref_paper(doi)
+    publisher.pop('published')
     publisher.update(type='proceedings-article', event={'name': AISTATS},
-                     published={'date-parts': [[2026, 8, 30]]})
+                     **{date_label: {'date-parts': [[2026, 8, 30]]}})
     published = False
 
     def respond(request):

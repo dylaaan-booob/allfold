@@ -5,7 +5,9 @@ refer to it through formal membership. Select requires a title and a reliable
 identity for a concrete publication record or native preprint family. DOI,
 PubMed, WoS, native PMLR publication keys and supported preprint identifiers can qualify. OpenAlex
 Work IDs locate candidates and target Exact Lookup. A Work-only candidate
-can remain in Staging until a lookup supplies a qualifying identity.
+can remain in Staging until a lookup supplies a qualifying identity. When
+scoped searches find different publication Sources for the same Work, each
+Staging candidate retains the Source that qualified it.
 
 A Paper can represent a formal publication and its reliably confirmed
 preprint versions. Search, Select and Metadata Completion use native version
