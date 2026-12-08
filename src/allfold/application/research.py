@@ -69,8 +69,6 @@ class MaterialRequest(BaseModel):
         if any((value is None) != (self.mode == 'initial')
                for value in (self.expected_material_id, self.expected_original_task_id)):
             raise ValueError('Repair or replacement requires the observed material and original task IDs')
-        if self.mode == 'replace' and self.kind != 'body':
-            raise ValueError('Replacement requires a current body')
         if self.operation == 'import':
             if self.url is not None:
                 raise ValueError('Import requires a local file')

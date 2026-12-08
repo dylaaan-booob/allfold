@@ -30,7 +30,7 @@ Admission uses the current Repository host, Paper gate and scheduler:
 | --- | --- |
 | Current body is available | Ordinary acquisition returns the existing material. Open and Locate are separate actions. |
 | Captured body is missing | Explicit repair can Download or Import a new original. |
-| Current body is available and replacement is authorized | Use the exact material and original task IDs. The existing association survives until the new original commits. |
+| A Body or Supplement is available and replacement is authorized | Use the exact material and original task IDs. The existing association survives until the new original commits. |
 | A write already owns the material target | The owner remains through actual settlement. Independent Supplements and Metadata Completion keep their own owners. |
 | Failed, cancelled or interrupted attempt | An explicit repair or replacement retry settles the preceding attempt's owned output before admission. If cleanup cannot be confirmed, the previous proof stays available. An initial Body retry can proceed once the old writer has closed, using a new attempt path. |
 
@@ -54,6 +54,11 @@ original stays in place. Each Paper has one `<paper UUID>-body` and individual
 `<paper UUID>-supplement-N` material IDs. Supplement numbers reserve distinct
 materials in admission order. Display names and reported file versions are facts
 about the current original. Pass a version only when known for that original.
+
+Research MCP can replace a selected Supplement by public URL or local handoff.
+A successful replacement retires the superseded original and its processed
+result after the new association commits. A replacement PDF enters document
+processing with the same material ID. Other material targets stay independent.
 
 Download admission does not require a mapped or prepared Service. Ordinary URLs,
 stable cached candidates and public Reader/native entries use the normal shared

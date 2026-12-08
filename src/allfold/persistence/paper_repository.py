@@ -2122,8 +2122,8 @@ class PaperRepository:
                 raise StaleWriteError("Original material kind changed")
             if mode == 'repair' and original.available:
                 raise InvalidPaperState("Repair requires a confirmed missing original")
-            if mode == 'replace' and (kind != 'body' or not original.available):
-                raise InvalidPaperState("Replacement requires a current body")
+            if mode == 'replace' and not original.available:
+                raise InvalidPaperState("Replacement requires an available original")
 
     @staticmethod
     def _next_supplement_suffix(connection, paper_id):
@@ -2139,8 +2139,7 @@ class PaperRepository:
     def begin_download(self, token, *, lifecycle_id, kind='body', operation='download', mode='initial',
                        expected_material_id=None, display_name=None, require_abstract=False):
         if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
-                or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')
-                or kind == 'supplement' and mode == 'replace'):
+                or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')):
             raise ValueError('Invalid material target')
         with self._database.transaction(write=True) as connection:
             if token.repository_id != self.repository_id:
